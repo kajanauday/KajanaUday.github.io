@@ -252,7 +252,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       // Laid out like the month: a heading for each block (Borrowed, Lent out, On hold, Savings) that opens onto its sections, a tick beside
       // each entry (and one for the whole section), and the buttons at the end of each section. Money is repaid, or given back, against
       // a whole section, or the entries ticked in it; tick nothing to use the whole section.
-      const BLOCK_ORDER = ['borrowed', 'lent', 'hold', 'savings'];
+      const BLOCK_ORDER = ['savings', 'hold', 'lent', 'borrowed'];   // the order the month draws them in
       const firstOpen = BLOCK_ORDER.find(kind => sources.some(item => item.kind === kind));
       const groups = BLOCK_ORDER.map(kind => {
         const entries = sources.filter(item => item.kind === kind);
@@ -277,7 +277,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       document.querySelector('#money-picker-where').textContent = `${regions[property]?.code || property} · recording in ${monthLabel(new Date(targetYear, targetMonthIndex, 1))}`;
       const dialog = document.querySelector('#money-picker-dialog');
       dialog.dataset.targetMonth = mKey;
-      document.querySelector('#money-picker-hint').textContent = 'Pick a section, or tick some of its entries (none ticked means the whole section), then press the button. The same section and subsections appear in this month; add your payments there with Add entry, as you would anywhere.';
+      document.querySelector('#money-picker-hint').textContent = 'Pick a section, or tick some of its entries (none ticked means the whole section), then press the button. You enter the amount next: any amount up to what is open, taken oldest first, and written in this month in the same section.';
       dialog.showModal();
     }
     // The entries a close writes: what came back against the balance, and what is left over or kept, by kind.
@@ -335,7 +335,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         if (!section && sections.some(item => item.name === sourceSection)) return fail(`That month already has a different section called “${sourceSection}”. Rename one of them first.`);
         if (!section) sections.push(section = { name: sourceSection, type: 'net', kind, block: true, subsections: [], roles: {}, calc: ExpenseStore.defaultCalc(kind) });
         section.link = link;
-        const category = ExpenseStore.safeKey(sourceCategory);
+        const category = window.LedgerBlueprints.DIRECT_SUBSECTION;   // the section's own entries: no copy of the original's subsection
         if (!section.subsections.includes(category)) section.subsections.push(category);
         (section.roles ||= {})[category] = CLOSE_TEXT[kind].role;
         transactions.push({
@@ -373,7 +373,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
             const take = Math.min(left, src.balance);
             if (take <= 0) return;
             left -= take;
-            const sub = ExpenseStore.safeKey(src.sourceCategory);
+            const sub = window.LedgerBlueprints.DIRECT_SUBSECTION;   // the section's own entries: no copy of the original's subsection
             if (!section.subsections.includes(sub)) section.subsections.push(sub);
             (section.roles ||= {})[sub] = role;
             transactions.push({
@@ -417,7 +417,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         year, mKey: keyOf(year, monthIndex), property, entryId: source.id, noteId: null, category: source.category
       });
     }
-    // A subsection the app made for repaying or adding to a loan (see mirrorMoneySections) remembers which original it belongs to. An entry added
+    // A subsection the app made for repaying or adding to a loan (made by an older version) remembers which original it belongs to. An entry added
     // there the normal way is tied to that original on the spot, and its sign follows what the subsection is for.
     function stampMoneyLink(entry, month, property) {
       const section = panelScope(month, property).own().find(item => item.type === 'net' && item.name === entry.section);
@@ -456,6 +456,23 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         extras.push(copy);
       });
       return extras;
+    }
+    // "Borrow money", "Lend money", "Put money on hold" and "Add savings pot" make just that section (Borrowed, Lent out, On hold, Savings) the first
+    // time and open an entry form in it: no name and no subsection is asked for. Right-click the section for more entries, subsections or sections.
+    function startMoneyBlock(mKey, property, kind) {
+      if (isViewer) return viewOnly();
+      if (hasDraft()) return showToast('Save or cancel the current inline edit first.');
+      const scope = panelScope(mKey, property);
+      const own = scope.own();
+      let section = own.find(item => item.type === 'net' && ExpenseStore.sectionKind(item) === kind && !item.closed);
+      if (!section) {
+        const title = window.LedgerBlueprints.GROUPS[kind].title;
+        let name = title;
+        for (let n = 2; scope.sections().some(item => item.name.toLowerCase() === name.toLowerCase()); n += 1) name = `${title} ${n}`;
+        own.push(section = { name, type: 'net', kind, subsections: [], roles: {}, block: true, calc: ExpenseStore.defaultCalc(kind) });
+        scope.save();
+      }
+      addDirectEntry(mKey, property, 'net', section.name);
     }
     // Adds an entry straight to a section, with no subsection of the user's making: it goes in the reserved "Direct entries"
     // subsection, which is drawn without a heading (see CategoryBlock) and made the first time it is needed.
@@ -527,71 +544,6 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       renderLedger();
       showToast(`Lent ${formatMoney(left, property)} to “${lentSection.name}”: ${from}.`);
     }
-    // Makes an original ready to be repaid or added to: its section carries a link across months, and it has a key its repayments point at.
-    async function prepareMoneySource(source, kind) {
-      const role = CLOSE_TEXT[kind].role;
-      const scope = panelScope(source.date.slice(0, 7), source.property);
-      const section = scope.own().find(item => item.type === 'net' && item.name === source.section);
-      if (!section || source.moneyRef) { showToast('Could not find the original entry here.'); return null; }
-      source.moneyRole = role;
-      if (!section.link) section.link = newSharedKey('lk');
-      scope.save();
-      try { await Promise.all(store.linkedSections(section.link, source.property).map(({ year, monthIndex }) => store.ensureMonth(year, monthIndex))); }
-      catch (error) { showToast('Could not load every month this is in. Try again.'); return null; }
-      const moneyId = source.moneyId || newSharedKey('ml');
-      if (!linkLegacyMoneyItems(moneyId, source, kind, section.link, source.property)) {
-        showToast('This section has older repayments shared by several original entries, so it was left alone. Start from an unambiguous entry first.');
-        return null;
-      }
-      source.moneyId = moneyId;
-      return { moneyId, link: section.link };
-    }
-    // The button on a section in the picker: makes the same section in the chosen month, with a subsection for each original chosen,
-    // named exactly as the original's. No amount is asked. You record the payments there with Add entry, as anywhere else.
-    async function mirrorMoneySections(chosen, kind, how, targetMonth, whole = false) {
-      if (isViewer) return viewOnly();
-      const property = chosen[0].property;
-      const [year, monthIndex] = yearMonthOf(targetMonth);
-      if (!store.year(year)) return showToast(`${year} is not set up yet. Set it up in Year settings first.`);
-      try { await store.ensureMonth(year, monthIndex); } catch (error) { return showToast('Could not load that month. Try again.'); }
-      const prepared = [];
-      for (const source of chosen) {
-        const done = await prepareMoneySource(source, kind);
-        if (!done) return;
-        prepared.push({ source, ...done });
-      }
-      const sections = store.ownSections(year, monthIndex, property);
-      const first = prepared[0];
-      let section = sections.find(item => item.type === 'net' && item.link === first.link)
-        || sections.find(item => item.type === 'net' && item.name === first.source.section && ExpenseStore.sectionKind(item) === kind && !item.link);
-      if (!section && sections.some(item => item.name === first.source.section)) return showToast(`That month already has a different section called “${first.source.section}”. Rename one of them first.`);
-      if (!section) sections.push(section = { name: first.source.section, type: 'net', kind, block: true, subsections: [], roles: {}, calc: ExpenseStore.defaultCalc(kind) });
-      section.link = first.link;
-      section.moneyMap ||= {};
-      const refOf = source => ({ date: source.date, description: source.description, section: source.section, category: source.category });
-      // Whether one entry or the whole section was chosen, each original gets its own subsection here (named like it), so there is always
-      // somewhere ready to enter the repayment; the section as a whole also covers any subsection added by hand later.
-      if (whole) {
-        const all = section.moneyMap['*'] ||= { how, sources: [] };
-        if (all.how !== how) all.how = 'both';
-        prepared.forEach(({ source, moneyId }) => { if (!all.sources.some(src => src.moneyId === moneyId)) all.sources.push({ moneyId, ref: refOf(source) }); });
-      }
-      prepared.forEach(({ source, moneyId }) => {
-        const category = ExpenseStore.safeKey(source.category);
-        if (!section.subsections.includes(category)) section.subsections.push(category);
-        (section.roles ||= {})[category] = CLOSE_TEXT[kind].role;
-        const entry = section.moneyMap[category] ||= { how, sources: [] };
-        if (entry.how !== how) entry.how = 'both';
-        if (!entry.sources.some(src => src.moneyId === moneyId)) entry.sources.push({ moneyId, ref: refOf(source) });
-      });
-      trackSave(store.saveMonthSections(year, monthIndex, property, sections));
-      saveTransactions();
-      const firstCategory = ExpenseStore.safeKey(prepared[0].source.category);
-      revealKey = catKey(targetMonth, property, 'net', firstCategory);
-      entryDraft = { month: targetMonth, property, section: section.name, type: 'net', category: firstCategory };   // the add-entry form opens, ready for the repayment
-      renderLedger();
-      showToast(`Ready in ${monthLabel(new Date(year, monthIndex, 1))}: “${section.name}” with ${prepared.length === 1 ? 'a subsection' : `${prepared.length} subsections`} for ${LINK_WORDS[kind][how === 'more' ? 'more' : 'less'].toLowerCase()}. Add your entries there.`);
-    }
     // A loan, hold or lending that has been paid back in full is closed in every month it runs through (it takes no more entries until it is
     // reopened); if something is added to it again, it opens by itself. Only what the app closed is reopened this way, never a section you closed.
     function autoCloseLoans() {
@@ -637,12 +589,14 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         const ticked = boxes.filter(box => box.checked);
         const chosen = (ticked.length ? ticked : boxes).map(box => transactions.find(item => item.id === box.value && !item.parentId)).filter(Boolean);
         if (!chosen.length || !CLOSE_TEXT[kind]) return showToast('That original entry is no longer available.');
-        // Adding more goes to one entry's subsection: if the section has several, say which.
-        if (how === 'more' && chosen.length > 1 && ticked.length && ticked.length < boxes.length) return showToast('Tick just the one entry you are adding to, or none to use the whole section.');
+        // Adding more goes to one entry: if the section has several, say which.
+        if (how === 'more' && chosen.length > 1) return showToast('Tick the one entry you are adding to.');
         chosen.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
         picker.close();
-        // Nothing ticked, or everything: the whole section; some ticked: just those entries' subsections.
-        return mirrorMoneySections(chosen, kind, how, picker.dataset.targetMonth, !ticked.length || ticked.length === boxes.length);
+        // The amount is asked next, for the entries chosen (the whole section when none was ticked): taken oldest first, any amount up to
+        // what is open. It is written in this month, in the same section's own entries.
+        const [first, ...rest] = chosen;
+        return openCloseDialog(first.date.slice(0, 7), first.property, first.id, kind, picker.dataset.targetMonth, how, rest.map(row => row.id));
       });
     }
     // Opens a linked month (from the link on a section's heading).
@@ -7171,6 +7125,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       }
       if (kind === 'panel') {
         const startBlock = which => () => {
+          if (which !== 'settlement') return startMoneyBlock(mKey, property, which);
           if (hasDraft()) return showToast('Save or cancel the current inline edit first.');
           ledgerDraft = { month: mKey, property, newSection: which };
           renderLedger();
