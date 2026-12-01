@@ -569,12 +569,14 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       section.link = first.link;
       section.moneyMap ||= {};
       const refOf = source => ({ date: source.date, description: source.description, section: source.section, category: source.category });
+      // Whether one entry or the whole section was chosen, each original gets its own subsection here (named like it), so there is always
+      // somewhere ready to enter the repayment; the section as a whole also covers any subsection added by hand later.
       if (whole) {
-        // The whole section chosen: just the section, empty. Add your own subsections and entries; each belongs to the originals in it.
-        const entry = section.moneyMap['*'] ||= { how, sources: [] };
-        if (entry.how !== how) entry.how = 'both';
-        prepared.forEach(({ source, moneyId }) => { if (!entry.sources.some(src => src.moneyId === moneyId)) entry.sources.push({ moneyId, ref: refOf(source) }); });
-      } else prepared.forEach(({ source, moneyId }) => {
+        const all = section.moneyMap['*'] ||= { how, sources: [] };
+        if (all.how !== how) all.how = 'both';
+        prepared.forEach(({ source, moneyId }) => { if (!all.sources.some(src => src.moneyId === moneyId)) all.sources.push({ moneyId, ref: refOf(source) }); });
+      }
+      prepared.forEach(({ source, moneyId }) => {
         const category = ExpenseStore.safeKey(source.category);
         if (!section.subsections.includes(category)) section.subsections.push(category);
         (section.roles ||= {})[category] = CLOSE_TEXT[kind].role;
@@ -584,11 +586,11 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       });
       trackSave(store.saveMonthSections(year, monthIndex, property, sections));
       saveTransactions();
-      if (!whole) revealKey = catKey(targetMonth, property, 'net', prepared[0].source.category);
+      const firstCategory = ExpenseStore.safeKey(prepared[0].source.category);
+      revealKey = catKey(targetMonth, property, 'net', firstCategory);
+      entryDraft = { month: targetMonth, property, section: section.name, type: 'net', category: firstCategory };   // the add-entry form opens, ready for the repayment
       renderLedger();
-      showToast(whole
-        ? `“${section.name}” is ready in ${monthLabel(new Date(year, monthIndex, 1))}. Add your own subsections and entries in it.`
-        : `Ready in ${monthLabel(new Date(year, monthIndex, 1))}: “${section.name}” with ${prepared.length === 1 ? 'a subsection' : `${prepared.length} subsections`} for ${LINK_WORDS[kind][how === 'more' ? 'more' : 'less'].toLowerCase()}. Add your entries there.`);
+      showToast(`Ready in ${monthLabel(new Date(year, monthIndex, 1))}: “${section.name}” with ${prepared.length === 1 ? 'a subsection' : `${prepared.length} subsections`} for ${LINK_WORDS[kind][how === 'more' ? 'more' : 'less'].toLowerCase()}. Add your entries there.`);
     }
     // A loan, hold or lending that has been paid back in full is closed in every month it runs through (it takes no more entries until it is
     // reopened); if something is added to it again, it opens by itself. Only what the app closed is reopened this way, never a section you closed.
