@@ -393,7 +393,7 @@
     if (!total) return '';
     const part = total < 0 ? 'less' : entry.moneyRef ? 'more' : 'first';
     const words = MONEY_WORDS[moneyKind];
-    return `<span class="money-tag is-${moneyKind} is-${part}" title="${ctx.esc(part === 'less' ? 'Takes from the balance' : part === 'more' ? 'Adds to the balance' : 'The original amount')}">${ctx.esc(words[part])}</span>`;
+    return `<span class="money-tag is-${moneyKind} is-${part}" data-money-pane data-entry-id="${ctx.esc(entry.id)}" title="${ctx.esc(`${part === 'less' ? 'Takes from the balance' : part === 'more' ? 'Adds to the balance' : 'The original amount'} — click to manage it`)}">${ctx.esc(words[part])}</span>`;
   };
   const isRepay = entry => String(entry.cleared?.id || '').startsWith('rp:');
   // An entry the buffer settled by itself: the label, with what it took and a pointer to the settle pane in its tooltip.

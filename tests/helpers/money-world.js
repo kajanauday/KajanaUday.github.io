@@ -1,0 +1,158 @@
+// Shared by the money tests: the real functions of kajanauday.js for Borrowed / Lent out / On hold / Savings, run against an in-memory ledger
+// and stand-in page elements.
+// Borrowed / Lent out / On hold / Savings: making the section, listing what is open in "Touch assets or liabilities", and repaying (or adding to)
+// any entry by any amount. The real functions from kajanauday.js run against an in-memory ledger and stand-in page elements, so a mistake in
+// them (a reference error, a wrong sign, a copied subsection) fails here and not in the app.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+globalThis.SharedLedger = require('../../shared-ledger.js');
+require('../../data-layer.js');
+const { ExpenseStore } = globalThis;
+const src = fs.readFileSync(path.join(__dirname, '..', '..', 'kajanauday.js'), 'utf8');
+
+const fn = name => {
+  const m = src.match(new RegExp(`\\n    (?:async )?function ${name}\\(`));
+  if (!m) throw new Error(`missing function ${name}`);
+  const start = m.index + 1;
+  return src.slice(start, src.indexOf('\n    }\n', start) + 7);
+};
+const block = name => {
+  const start = src.indexOf(`    const ${name} = {`);
+  if (start < 0) throw new Error(`missing const ${name}`);
+  return src.slice(start, src.indexOf('\n    };', start) + 7);
+};
+
+const constLine = name => { const m = src.match(new RegExp(`\\n    const ${name} = .*\\n`)); if (!m) throw new Error(`missing const ${name}`); return m[0]; };
+
+// ---- stand-in page elements: any selector gives one element, remembered, that takes whatever is set on it ----
+function fakeDocument() {
+  const els = new Map();
+  const make = sel => {
+    const el = { sel, textContent: '', innerHTML: '', hidden: false, dataset: {}, value: '', checked: false, listeners: {}, style: {}, setAttribute() {}, classList: { add() {}, remove() {} }, scrollIntoView() {}, showModal() { this.open = true; }, close() { this.open = false; }, focus() {}, addEventListener(type, fn) { this.listeners[type] = fn; }, querySelector: s => make(`${sel} ${s}`), querySelectorAll: () => [] };
+    if (sel === '#close-form') el.elements = { date: { value: '', focus() {} }, amount: { value: '', focus() {} }, rest: { checked: false }, label: { value: '', focus() {} } };
+    return el;
+  };
+  return { els, addEventListener() {}, querySelectorAll: () => [], querySelector: sel => { if (!els.has(sel)) els.set(sel, make(sel)); return els.get(sel); } };
+}
+
+// ---- a ledger in memory ----
+function world({ viewer = false } = {}) {
+  const sectionsByMonth = new Map();        // 'YYYY-MM|property' → sections (the month's own list)
+  const monthsSet = new Set(['2026']);
+  const transactions = [];
+  const toasts = [];
+  const document = fakeDocument();
+  const own = (year, monthIndex, property) => {
+    const key = `${year}-${String(monthIndex + 1).padStart(2, '0')}|${property}`;
+    if (!sectionsByMonth.has(key)) sectionsByMonth.set(key, []);
+    return sectionsByMonth.get(key);
+  };
+  const store = {
+    currencies: { inr: { code: 'INR' } },
+    year: y => monthsSet.has(String(y)),
+    yearIds: () => [...monthsSet],
+    ensureMonth: async () => {}, ensureAllYears: async () => {},
+    ownSections: own, sections: own,
+    saveMonthSections: async () => {},
+    linkedSections: (link, property) => [...sectionsByMonth].flatMap(([key, list]) => key.endsWith(`|${property}`)
+      ? list.filter(section => section.link === link).map(section => ({ year: Number(key.slice(0, 4)), monthIndex: Number(key.slice(5, 7)) - 1, section })) : []),
+    entryTotal: id => { const row = transactions.find(item => item.id === id); return row ? Number(row.amount) : 0; }
+  };
+  let seq = 0;
+  const context = vm.createContext({
+    ExpenseStore, document, window: { scrollTo() {}, addEventListener() {}, LedgerBlueprints: { DIRECT_SUBSECTION: 'Direct entries', GROUPS: { savings: { title: 'Savings', one: 'savings pot' }, hold: { title: 'On hold', one: 'hold' }, lent: { title: 'Lent out', one: 'lending' }, borrowed: { title: 'Borrowed', one: 'borrowing' }, settlement: { title: 'Settlements', one: 'settlement' } } } },
+    location: { hash: '' }, history: { pushState() {}, back() {} },
+    console, Intl, Date, Promise, Map, Set, Math, Number, String, Array, Object, JSON,
+    store, transactions, SHORT_MONTHS: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    showToast: message => toasts.push(message), viewOnly: () => toasts.push('view only'),
+    trackSave: () => {}, saveTransactions: () => {}, renderLedger: () => {},
+    newRowId: () => `row-${++seq}`, newSharedKey: prefix => `${prefix}${++seq}`,
+    escapeHtml: text => String(text ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])),
+    regions: store.currencies, isViewer: viewer,
+    exactMoney: (minor) => (Math.abs(Number(minor || 0)) / 100).toFixed(2).replace(/\.00$/, ''),
+    ppDay: date => { const [y, m, d] = String(date).split('-'); return d + '.' + m + '.' + y.slice(-2); },
+    peoplePageOpen: () => false, closePeoplePage: () => {}, markTopBar: () => {},
+    deleteRow: ({ entryId }) => { for (let i = transactions.length - 1; i >= 0; i--) if (transactions[i].id === entryId || transactions[i].parentId === entryId) transactions.splice(i, 1); },
+    monthLabel: date => `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][date.getMonth()]} ${date.getFullYear()}`,
+    formatMoney: minor => String(Number(minor) / 100)
+  });
+  vm.runInContext(`
+    const keyOf = (year, month) => year + '-' + String(month + 1).padStart(2, '0');
+    const yearMonthOf = mKey => [Number(mKey.slice(0, 4)), Number(mKey.slice(5, 7)) - 1];
+    const catKey = (month, property, section, category) => [month, property, section, category].join('|');
+    const panelScope = (mKey, property) => { const [year, monthIndex] = yearMonthOf(mKey); return { own: () => store.ownSections(year, monthIndex, property), sections: () => store.ownSections(year, monthIndex, property), save: () => store.saveMonthSections(year, monthIndex, property, store.ownSections(year, monthIndex, property)), label: mKey, match: () => true }; };
+    let ledgerDraft = null, entryDraft = null, subEntryDraftParentId = null, editDraft = null, revealKey = null;
+    const hasDraft = () => Boolean(ledgerDraft || entryDraft || subEntryDraftParentId || editDraft);
+    ${block('CLOSE_TEXT')}
+    const closeState = { moneyId: '', link: '', sourceDate: '', sourceDescription: '', sourceSection: '', sourceCategory: '', kind: '', property: '', balance: 0 };
+    ${block('MONEY_SOURCE_ROLES')}
+    ${block('LINK_WORDS')}
+    ${block('MONEY_PAGES')}
+    ${block('MP_WORDS')}
+    ${block('MP_HINT')}
+    ${constLine('mpState')}
+    const NEW_SECTION = '__new__';
+    ${constLine('moneyPageEl')}
+    ${constLine('moneyPageOpen')}
+    ${constLine('mpToday')}
+    ${constLine('realDateText')}
+    ${constLine('moneyBoxByKey')}
+    const sourceOfMoneyId = moneyId => transactions.find(item => !item.parentId && item.moneyId === moneyId && !item.moneyRef) || null;
+    ${['moneyBalance', 'linkLegacyMoneyItems', 'openCloseDialog', 'closeParts', 'writeMoney', 'saveClose', 'unlinkedMoneyBalance', 'openMoneyPicker', 'setupCloseDialog', 'addDirectEntry', 'startMoneyBlock', 'dateFromForm', 'ppWhereChanged', 'moneyDir', 'moneyDelta', 'moneyBoxes', 'moneyEntryFormHtml', 'moneySubFormHtml', 'moneyRowHtml', 'moneyBoxHtml', 'moneyNewPaneHtml', 'renderMoneyPage', 'moneySectionIn', 'moneyMonthFor', 'moneyCreateSection', 'moneyAddEntry', 'moneyAddSubsection', 'moneyEdit', 'moneyRename', 'moneyPageTarget', 'openMoneyPage', 'closeMoneyPage', 'openMoneyPageForEntry', 'setupMoneyPage'].map(fn).join('\n')}
+    globalThis.api = { mp: { setupMoneyPage, mpState, moneyBoxes, moneyBoxHtml, renderMoneyPage, moneyAddEntry, moneyAddSubsection, moneyCreateSection, moneyEdit, moneyRename, moneyPageTarget, openMoneyPage, closeMoneyPage, openMoneyPageForEntry, moneyNewPaneHtml, moneyEntryFormHtml }, openCloseDialog, saveClose, openMoneyPicker, setupCloseDialog, startMoneyBlock, moneyBalance, closeState, draft: () => ({ ledgerDraft, entryDraft, revealKey }) };
+  `, context);
+  const api = context.api;
+  const money = {
+    store, transactions, toasts, document, api,
+    sections: (month = '2026-10', property = 'inr') => own(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, property),
+    // An original entry, as the entry form writes it into a section's own entries (or a subsection of the user's).
+    source(kind, { month = '2026-08', day = '10', amount = 100000, description = 'Loan', section, category = 'Direct entries' } = {}) {
+      const title = { borrowed: 'Borrowed', lent: 'Lent out', hold: 'On hold', savings: 'Savings' }[kind];
+      const name = section || title;
+      const list = own(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 'inr');
+      let sec = list.find(item => item.name === name);
+      if (!sec) list.push(sec = { name, type: 'net', kind, subsections: [], roles: {}, block: true, calc: ExpenseStore.defaultCalc(kind) });
+      if (!sec.subsections.includes(category)) { sec.subsections.push(category); sec.roles[category] = ExpenseStore.SECTION_ROLES.fallback[kind]; }
+      const row = { id: `src-${++seq}`, property: 'inr', date: `${month}-${day}`, section: name, category, description, place: '', amount, type: 'net' };
+      transactions.push(row);
+      return row;
+    },
+    // The whole path a person takes: open "Touch assets or liabilities" for a month, tick entries, press the button, enter an amount, save.
+    async touch({ kind, ids = [], how = 'less', month = '2026-10', date, amount, label = '', rest = false }) {
+      toasts.length = 0;
+      await api.openMoneyPicker(month, 'inr');
+      api.setupCloseDialog();
+      const list = document.querySelector('#money-picker-list');
+      const handler = list.listeners.click;
+      const all = [];
+      // One card per section in the list; the buttons act on the card they are in, so only that card's rows are ticked or not.
+      const cards = list.innerHTML.split('<div class="mp-section"').slice(1).map(part => [...part.matchAll(/<input type="checkbox" value="([^"]+)"/g)].map(m => m[1]));
+      const rowsOfKind = id => transactions.find(row => row.id === id);
+      const mine = cards.find(card => (ids.length ? card.includes(ids[0]) : rowsOfKind(card[0])?.section && ({ borrowed: 'Borrowed', lent: 'Lent out', hold: 'On hold', savings: 'Savings' }[kind] === rowsOfKind(card[0]).section))) || cards[0] || [];
+      const boxes = mine.map(id => ({ value: id, checked: ids.includes(id) }));
+      const card = { querySelectorAll: () => boxes };
+      const choice = { dataset: { moneyPickKind: kind, moneyHow: how }, closest: () => card };
+      const event = { target: { closest: sel => (sel === '[data-money-how]' ? choice : null) } };
+      document.querySelector('#money-picker-dialog').dataset.targetMonth = month;
+      await handler(event);
+      // the repayment dialog is now open: fill it in the way the form would be, and save
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const form = document.querySelector('#close-form');
+      if (!api.closeState.moneyId) return { opened: false, all };
+      form.elements.date.value = date || `${month}-20`;
+      form.elements.amount.value = String(amount);
+      form.elements.label.value = label;
+      form.elements.rest.checked = rest;
+      toasts.length = 0;
+      await api.saveClose(form);
+      return { opened: true, error: document.querySelector('#close-error'), form };
+    },
+    // What is open on an original: its running balance once it has been touched, its own amount before that.
+    balance: (row, kind, date = '2999-12-31') => (row.moneyId ? api.moneyBalance(row.moneyId, 'inr', kind, date) : Number(row.amount))
+  };
+  return money;
+}
+
+module.exports = { world, ExpenseStore };

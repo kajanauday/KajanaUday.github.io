@@ -2967,3 +2967,64 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .pp-summary { margin: 0; padding: 4px 11px 5px; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .pp-summary b { color: var(--ink); font-family: var(--mono); font-weight: 600; }
 .pp-summary em { font-style: normal; opacity: .85; }
+
+/* Money pages (Lending, Borrowing, On hold, Savings): the same layout as the shared-expenses page. */
+.money-page[hidden], .mp-box[hidden] { display: none !important; }
+.mp-kinds button { display: inline-flex; align-items: center; gap: 5px; }
+.mp-kinds button i { font-size: 14px; }
+#mp-title { display: flex; align-items: center; gap: 8px; }
+#mp-title i { color: var(--brand); }
+.pp-settled-toggle { display: flex; align-items: center; gap: 8px; width: fit-content; padding: 4px 2px; border: 0; background: transparent; color: var(--muted); font: 600 12.5px var(--sans, inherit); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.pp-settled-toggle i { transition: transform .15s; }
+.pp-settled-toggle[aria-expanded="true"] i { transform: rotate(90deg); }
+.pp-settled-toggle small { padding: 1px 8px; border-radius: 99px; background: var(--hover); font: 600 11px var(--mono); }
+.mp-box.is-settled { filter: saturate(.6); }
+.mp-box .mp-form .pp-closes { margin: 0 2px; }
+.mp-row-form input[name="day"] { flex: 0 0 var(--pp-date, 60px); width: var(--pp-date, 60px); }
+.mp-row .pp-split { opacity: .6; }
+
+/* The tag on a lending / borrowing / hold / savings entry opens its page. */
+.money-tag[data-money-pane] { cursor: pointer; }
+.money-tag[data-money-pane]:hover { filter: brightness(1.15); }
+
+/* The top-bar icon of the page showing (month, shared expenses, money) is marked, mildly: a faint gold tint and gold icon. */
+.header-actions .icon-button[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand); border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); }
+.header-actions .icon-button[aria-pressed="true"] i { color: inherit; }
+
+/* The sync dot sits right after the name: the smallest dot, in a light tint. */
+.brand-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.brand-group .save-state { width: 14px; height: 14px; opacity: .6; }
+.brand-group .save-state .save-dot { width: 6px; height: 6px; box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 0%, transparent), 0 0 0 2px color-mix(in srgb, var(--income) 12%, transparent); }
+.brand-group .save-state[data-state="saving"] .save-dot, .brand-group .save-state[data-state="pending"] .save-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber) 14%, transparent); }
+.brand-group .save-state[data-state="error"] .save-dot, .brand-group .save-state[data-state="load-error"] .save-dot { box-shadow: 0 0 0 2px color-mix(in srgb, var(--expense) 14%, transparent); }
+.brand-group .save-state[data-state="error"], .brand-group .save-state[data-state="load-error"] { opacity: .9; }
+@media (max-width: 700px) { .brand-group .save-state, .is-viewer .brand-group .save-state { display: inline-flex; } }
+
+/* In or out: each choice in the colour of the way the money goes. */
+.mp-toggle button.is-out[aria-pressed="true"] { color: var(--expense); }
+.mp-toggle button.is-in[aria-pressed="true"] { color: var(--income); }
+.mp-box .pp-group { padding-left: var(--pp-lead, 11px); }
+
+/* Money pages: out and in are two colours that do not lean on red and green (amber leaving, blue arriving), and amounts carry no sign. */
+.mp-box, .money-page { --mp-out: #e0a526; --mp-in: #4da3ff; }
+:root[data-theme="light"] .mp-box, :root[data-theme="light"] .money-page { --mp-out: #b4690e; --mp-in: #1d63d6; }
+.mp-box .pp-row.mp-out { border-left-color: var(--mp-out); }
+.mp-box .pp-row.mp-in { border-left-color: var(--mp-in); }
+.mp-box .pp-row.mp-out .pp-due b, .mp-box .mp-out { color: var(--mp-out); }
+.mp-box .pp-row.mp-in .pp-due b, .mp-box .mp-in { color: var(--mp-in); }
+.mp-box .pp-bal.balance { color: var(--ink); }
+.mp-row-form.mp-out { border-left-color: var(--mp-out); }
+.mp-row-form.mp-in { border-left-color: var(--mp-in); }
+.mp-form input[type="date"] { cursor: pointer; }
+
+/* One-line forms on the money page, and its right-click menu. */
+.mp-line .pp-add-row { flex-wrap: nowrap; }
+.mp-line input[type="date"] { flex: 0 0 150px; }
+.mp-line input[name="description"], .mp-line input[name="name"] { flex: 1 1 auto; min-width: 0; }
+.mp-line input[name="amount"] { flex: 0 1 190px; min-width: 0; text-align: right; }
+@media (max-width: 520px) { .mp-line .pp-add-row { flex-wrap: wrap; } .mp-line input[type="date"] { flex: 1 1 100%; } }
+.mp-menu { position: fixed; z-index: 30; min-width: 200px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-raised, var(--surface)); box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.mp-menu[hidden] { display: none; }
+.mp-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: 500 13px var(--sans, inherit); text-align: left; cursor: pointer; }
+.mp-menu button:hover, .mp-menu button:focus-visible { background: var(--hover); outline: 0; }
+.mp-menu i { color: var(--muted); font-size: 15px; }
