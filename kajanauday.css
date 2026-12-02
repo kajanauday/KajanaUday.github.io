@@ -3028,3 +3028,17 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .mp-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: 500 13px var(--sans, inherit); text-align: left; cursor: pointer; }
 .mp-menu button:hover, .mp-menu button:focus-visible { background: var(--hover); outline: 0; }
 .mp-menu i { color: var(--muted); font-size: 15px; }
+
+/* ---- Phone top bar (up to 700px) ----
+   Two rows, so nothing sits over the name: the full name on the first row, and the page buttons on the second, with the
+   usual 8px between them. The buttons shrink so that all of them fit the width. */
+@media (max-width: 700px) {
+  .ledger-topbar { height: auto; padding: 9px 12px 8px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand" "actions"; row-gap: 8px; }
+  .ledger-topbar > .brand-group { grid-area: brand; min-width: 0; }
+  .ledger-topbar > div:not(.brand-group):not(.header-actions) { display: none; }
+  .ledger-topbar .brand-word, .ledger-topbar .brand-word span { display: inline; font-size: 15px; letter-spacing: .01em; }
+  /* The row scales as one piece: nine square buttons and eight gaps, a gap always a quarter of a button (9 + 8 x 0.25 = 11
+     parts), so narrowing the screen shrinks the buttons and the gaps together. It stops growing at 374px (34px buttons). */
+  .ledger-topbar .header-actions { grid-area: actions; grid-column: auto; width: min(100%, 374px); gap: 0 2.2727%; display: flex; justify-content: flex-start; }
+  .ledger-topbar .icon-button { flex: 0 0 9.0909%; width: 9.0909%; height: auto; aspect-ratio: 1; }
+}
