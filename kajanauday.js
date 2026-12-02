@@ -7261,7 +7261,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         if (added || cut) { scope.save(); if (cut) from.save(); }
         if (moved) saveTransactions();
       } else if (cut && clipboard.itemKind === 'section' && target.kind === 'section') {
-        const into = own.find(item => item.type === intoType && item.name === target.section);
+        const into = sectionFor(target.section);
         if (!into) return showToast('That destination section is no longer available.');
         if (into.closed) return showToast(`“${into.name}” is closed. Reopen it first.`);
         if (clipboard.items.some(pick => pick.section === into.name && pick.type === into.type)) {
@@ -7314,7 +7314,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         clearPicks();
         renderLedger();
         const details = moved ? ` and ${moved} ${moved === 1 ? 'entry' : 'entries'}` : '';
-        return showToast(`Moved ${movedSections} ${movedSections === 1 ? 'section' : 'sections'}${details} into “${target.section}” in ${scopeName(mKey, property)}.${crossedNote()}`);
+        return showToast(`Moved ${movedSections} ${movedSections === 1 ? 'section' : 'sections'}${details} into “${into.name}” in ${scopeName(mKey, property)}.${crossedNote()}`);
       } else {
         clipboard.items.forEach(pick => {
           const source = from.own().find(item => item.type === clipboard.type && item.name === pick.section);
@@ -7361,7 +7361,31 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       // The section a subsection or entry goes into: the one clicked, else the first of its type here.
       const sectionFor = (type, name) => own.find(item => item.type === type && item.name === name) || own.find(item => item.type === type);
       if (clipboard.kind === 'sections') {
+        // Pasted on a section of another kind (Borrowed on Expenses, Expenses on a Lent section, Income on Savings, …),
+        // the copy goes into that section rather than back into its own kind: its subsections are added there and, with
+        // entries, its entries arrive converted to the block they land in (see carryRow), as a copied subsection does.
+        const lands = target.kind === 'section' && target.type ? sectionFor(target.type, target.section) : null;
+        if (target.kind === 'section' && target.type && clipboard.sections.some(source => source.type !== target.type)) {
+          if (!lands) return showToast(`${scope.label} has no ${target.type === 'income' ? 'income' : target.type === 'net' ? 'settlement or savings' : 'expense'} section yet: add one first.`);
+          if (lands.closed) return showToast(`“${lands.name}” is closed. Reopen it first.`);
+        }
         clipboard.sections.forEach(source => {
+          if (lands && source.type !== lands.type) {
+            source.subsections.forEach(sub => {
+              if (lands.subsections.includes(sub)) return;
+              lands.subsections.push(sub);
+              if (lands.type === 'net') {
+                (lands.roles ||= {})[sub] = source.type === 'net' && ExpenseStore.sectionKind(source) === ExpenseStore.sectionKind(lands)
+                  ? ExpenseStore.subsectionRole(source, sub)
+                  : roleArriving(lands, source.type);
+                if (source.subAbout?.[sub]) (lands.subAbout ||= {})[sub] = source.subAbout[sub];
+              }
+              added += 1;
+            });
+            if (withEntries) entriesOf(clipboard.mKey, clipboard.property, source.type, source.name).forEach(item => { copied += cloneEntry(item, mKey, property, lands.name, item.category, lands.type); });
+            if (lands.type === 'net') ExpenseStore.ensureCalc(lands);
+            return;
+          }
           // Income and Expenses go into the section of their kind already there (adding only what is missing); a custom
           // section matches by name.
           let into = own.find(item => item.type === source.type && item.name === source.name)
