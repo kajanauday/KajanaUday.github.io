@@ -4806,9 +4806,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const done = boxes.filter(box => box.settled);
       document.querySelector('#mp-title').innerHTML = `<i class="ti ti-${MONEY_PAGES[kind].icon}" aria-hidden="true"></i> ${escapeHtml(MONEY_PAGES[kind].title)}`;
       document.querySelectorAll('[data-mp-kind]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mpKind === kind)));
-      const hasBoxes = boxes.length > 0;
       if (document.querySelector('#mp-new-btn')) {
-        document.querySelector('#mp-new-btn').hidden = isViewer || hasBoxes;
+        document.querySelector('#mp-new-btn').hidden = isViewer;
         document.querySelector('#mp-new-btn').setAttribute('aria-expanded', String(mpState.adding));
       }
       document.querySelector('#mp-new').innerHTML = !isViewer && mpState.adding ? moneyNewPaneHtml(kind) : '';

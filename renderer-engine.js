@@ -122,8 +122,11 @@
       const shown = this.shownCurrencies(mKey, currencies, state);
       const rows = currencies.map(currency => {
         const totals = this.store.yearTotals(year, currency);
-        const holdings = this.store.yearHoldings(year, currency).open;
-        return { property: currency, income: totals.income, expense: totals.expenses, balance: totals.closing, ...holdings };
+        const yearHoldings = this.store.yearHoldings(year, currency);
+        // `open` carries an outstanding balance like `borrowed` forward from every year up to this one, which is
+        // right for a debt still owed. `repaidBorrowed` is a flow, not a balance — it comes from `own` so a past
+        // year's repayment doesn't keep showing up on every later year's line.
+        return { property: currency, income: totals.income, expense: totals.expenses, balance: totals.closing, ...yearHoldings.open, repaidBorrowed: yearHoldings.own.repaidBorrowed };
       });
       const panelsHtml = !open ? '' : this.store.isYearLoaded(year)
         ? shown.map(currency => B().CurrencyPanel(this.store.yearbook(year, currency), { mKey }, state, this.ctx)).join('')

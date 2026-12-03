@@ -857,8 +857,16 @@
     const hold = {};
     if (m.holdings) [['saved', 'savings', 'Savings'], ['held', 'held', 'On hold'], ['lent', 'lent', 'Lent out'], ['borrowed', 'borrowed', 'Borrowed']].forEach(([key, kind, label]) => {
       const amount = Number(m.holdings[key]) || 0;
-      const value = amount ? ctx.fmt(amount, property) : '·';
-      hold[key] = (extra = '') => `<span class="holding ${kind}${amount ? '' : ' is-zero'}${extra}" title="${label}: ${value}" aria-label="${label}: ${value}">${value}</span>`;
+      // A fully settled debt nets to 0 here, so without this it would vanish with no trace of what was paid back.
+      // Once there is nothing left owing, the pill switches to showing what was repaid in that period instead of a dash.
+      const repaid = key === 'borrowed' ? Number(m.holdings.repaidBorrowed) || 0 : 0;
+      const showRepaid = !amount && repaid > 0;
+      const value = amount ? ctx.fmt(amount, property) : showRepaid ? ctx.fmt(repaid, property) : '·';
+      const title = showRepaid ? `Paid back: ${value}` : `${label}: ${value}`;
+      // A ✓ marks it as settled history, not an amount still owed — a tap on a phone never shows the title, so the
+      // tag itself has to say that, not just the tooltip.
+      const shown = showRepaid ? `✓ ${value}` : value;
+      hold[key] = (extra = '') => `<span class="holding ${kind}${amount || showRepaid ? '' : ' is-zero'}${showRepaid ? ' is-repaid' : ''}${extra}" title="${title}" aria-label="${title}">${shown}</span>`;
     });
     const h = key => (hold[key] ? hold[key]() : '');
     const hFirst = key => (hold[key] ? hold[key](' group-start') : '');
@@ -895,14 +903,25 @@
     // The short-form suffix (K, L, Cr, M, B) is set apart so it reads as a unit, not a digit.
     const unitTag = text => text.replace(/([A-Za-z]+)$/, '<span class="ms-unit">$1</span>');
     const value = (amount, property, kind, label) => `<span class="ms-kv ${kind}${amount ? '' : ' is-zero'}" title="${ctx.regions[property].code} ${label === 'Bal' ? 'closing balance' : label === 'In' ? 'income' : 'expenses'} ${ctx.fmt(amount, property)}">${amount || label === 'Bal' ? unitTag(ctx.compact(amount, property)) : '·'}</span>`;
-    const holding = (amount, property, kind, label) => `<span class="ms-kv is-holding ${kind}${amount ? '' : ' is-zero'}" aria-label="${ctx.regions[property].code} ${label}: ${ctx.fmt(amount, property)}" title="${ctx.regions[property].code} ${label} ${ctx.fmt(amount, property)}">${amount ? unitTag(ctx.compact(amount, property)) : '·'}</span>`;
+    // A debt that is fully repaid nets to 0, so without `repaid` the tag would show nothing where it once showed what
+    // was owed — the repayment itself would be invisible. Once there is nothing left owing, the tag falls back to
+    // showing what was repaid in that period instead of the usual dash.
+    const holding = (amount, property, kind, label, repaid = 0) => {
+      const showRepaid = !amount && repaid > 0;
+      const shown = amount || (showRepaid ? repaid : 0);
+      const title = showRepaid ? `${ctx.regions[property].code} paid back ${ctx.fmt(repaid, property)}` : `${ctx.regions[property].code} ${label} ${ctx.fmt(amount, property)}`;
+      // A ✓ marks it as settled history, not an amount still owed — a tap on a phone never shows the title, so the
+      // tag itself has to say that, not just the tooltip.
+      const text = shown ? `${showRepaid ? '✓ ' : ''}${unitTag(ctx.compact(shown, property))}` : '·';
+      return `<span class="ms-kv is-holding ${kind}${amount || showRepaid ? '' : ' is-zero'}${showRepaid ? ' is-repaid' : ''}" aria-label="${title}" title="${title}">${text}</span>`;
+    };
     const ordered = slots ? slots.map(property => rows.find(row => row.property === property) || { property, placeholder: true }) : rows;
     while (ordered.length && ordered[ordered.length - 1].placeholder) ordered.pop(); // nothing to line up after the last
-    return `<span class="month-summary">${ordered.map(({ property, income, expense, balance, saved, held, lent, borrowed, placeholder }) => {
+    return `<span class="month-summary">${ordered.map(({ property, income, expense, balance, saved, held, lent, borrowed, repaidBorrowed, placeholder }) => {
         if (placeholder) return `<span class="month-tag ms-cur is-placeholder has-holdings" aria-hidden="true"></span>`;
         // Same order as the currency heading: in (Income, Borrowed), out (Expenses, Lent out), set aside (Savings, On hold), then Balance.
         const gap = html => html.replace('class="ms-kv ', 'class="ms-kv is-gap ');
-        const body = `<span class="ms-code">${ctx.regions[property].code}</span>${value(income, property, 'income', 'In')}${holding(borrowed || 0, property, 'borrowed', 'borrowed')}`
+        const body = `<span class="ms-code">${ctx.regions[property].code}</span>${value(income, property, 'income', 'In')}${holding(borrowed || 0, property, 'borrowed', 'borrowed', repaidBorrowed || 0)}`
           + gap(value(expense, property, 'expense', 'Out')) + holding(lent || 0, property, 'lent', 'lent out')
           + gap(holding(saved || 0, property, 'savings', 'savings')) + holding(held || 0, property, 'held', 'on hold')
           + gap(value(balance, property, 'balance', 'Bal'));

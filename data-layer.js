@@ -60,7 +60,7 @@
   // What the blocks hold, for the year summary: savings put in (savedIn) and their balance (saved), the returns they
   // earned, what is on hold, what the other side kept of it, what is lent out and what is borrowed. Balances are signed
   // so that a month's figure added to the months before it gives what is still open.
-  const emptyHoldings = () => ({ saved: 0, savedIn: 0, returns: 0, held: 0, kept: 0, lent: 0, borrowed: 0 });
+  const emptyHoldings = () => ({ saved: 0, savedIn: 0, returns: 0, held: 0, kept: 0, lent: 0, borrowed: 0, repaidBorrowed: 0 });
   const addHoldings = (a = {}, b = {}) => Object.fromEntries(Object.keys(emptyHoldings()).map(key => [key, (a[key] || 0) + (b[key] || 0)]));
   // Cash tied up in savings, deposits or loans is unavailable; borrowed cash is available. `held` and `lent` already
   // exclude the parts kept or written off, which are counted as expenses in the ordinary totals.
@@ -302,6 +302,13 @@
     const carried = Number(stored.carried) || 0;
     const events = stored.fromEvents || zeroTotals();
     return { income: stored.income - Math.max(carried, 0) - (events.income || 0), expenses: stored.expenses - Math.max(-carried, 0) - (events.expenses || 0), entries: (stored.entries || 0) - (events.entries || 0), holdings: stored.holdings || emptyHoldings() };
+  }
+
+  // A year saved before `repaidBorrowed` existed: it has a Borrowed block somewhere, and a currency whose stored holdings
+  // lack the figure. A year with no Borrowed block needs nothing (0 is already right), so it is left alone.
+  function yearNeedsRepaidBackfill(node) {
+    const hasBorrowed = Object.values(node?.monthSections || {}).some(month => Object.values(month || {}).some(own => (own?.sections || []).some(section => section?.kind === 'borrowed')));
+    return hasBorrowed && Object.values(node?.metadata || {}).some(value => value && typeof value === 'object' && !Array.isArray(value) && value.holdings && !('repaidBorrowed' in value.holdings));
   }
 
   // One event's stored entries → flat items, marked with eventId so they never land in a month's document.
@@ -1140,6 +1147,10 @@
       treat.kept += held.kept || 0;
       treat.lent += (held.lent || 0) - (held.writtenOff || 0);
       treat.borrowed += held.borrowed || 0;
+      // Net `borrowed` cancels to 0 once a debt is fully repaid, so a settled account would otherwise vanish from the
+      // year's summary with no trace of what was paid back. `repaidBorrowed` keeps that history: the repayment side
+      // of the `borrow` role only, never netted against new borrowing, so it still reads once the debt is gone.
+      treat.repaidBorrowed += held.byRole?.borrow?.out || 0;
     });
     Object.entries(partsByKind).forEach(([kind, parts]) => {
       const calc = blockCalcs?.[kind];
@@ -1190,13 +1201,26 @@
       const [currencies, years, events, trash, groups] = await Promise.all([db.get('currencies'), db.get('years'), db.get('events'), db.get('trash').catch(() => null), db.get('groups').catch(() => null)]);
       const ordered = Object.fromEntries(Object.entries(currencies || {}).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0)));
       Object.values(years || {}).forEach(normalizeYear);
+      // Read before the in-memory rebuild below, which fills the missing key in with 0 and would hide that it was never stored.
+      const needsRepaidBackfill = Object.entries(years || {}).filter(([, node]) => yearNeedsRepaidBackfill(node)).map(([id]) => id).sort();
       const store = new ExpenseStore({ db, currencies: ordered, years: years || {}, events: events || {}, trash: trash || {}, groups: groups || {} });
       store.sync = db === wire ? null : db;
       // Rebuild metadata in memory so carried balances show even for data saved before they existed; the next save writes it.
       store.yearIds().forEach(year => store.recomputeYear(year));
       await store.moveYearSectionsToMonths();
       await store.migrateEventSections();
+      if (!readOnly) await store.backfillRepaidBorrowed(needsRepaidBackfill);
       return store;
+    }
+    // One-time fill of `repaidBorrowed` (what was paid back on borrowed money) into years saved before it existed. Their
+    // stored metadata has no such figure, and a save made with only some of a year's months loaded would write an
+    // undercount of it. So a year that has a Borrowed block and no stored figure is loaded in full and rebuilt once; the key
+    // is stored afterwards, so this does nothing on the next open. If the write fails, the next open tries again.
+    async backfillRepaidBorrowed(years) {
+      if (!years?.length) return;
+      await Promise.all(years.map(year => this.ensureYear(year)));
+      const update = this.recomputeFrom(years[0]);
+      await this.queue(() => this.db.patch(update)).catch(error => console.error('Could not save what was repaid on borrowed money.', error));
     }
     // One-time move from year-wide sections to per-month lists. Every month and currency that is on or has entries, and has
     // no list of its own, gets the year's sections with only the subsections it uses; then the year's list is dropped.
@@ -2062,7 +2086,11 @@
       const months = MONTH_NAMES.map((_, monthIndex) => monthIndex).filter(monthIndex => this.monthNode(year, monthIndex)?.metadata?.[currency] && this.isLoaded(year, monthIndex));
       const slices = months.map(monthIndex => [monthIndex, this.monthSlice(year, monthIndex, currency)]);
       const totals = this.yearTotals(year, currency);
-      const holdings = this.yearHoldings(year, currency).open;
+      // `open` is the running balance across every year up to this one — right for an outstanding amount like
+      // `borrowed`, wrong for a one-year flow like `repaidBorrowed`, which would otherwise keep reading a past
+      // year's repayment forever. That one figure comes from `own` instead: this year alone.
+      const yearHoldings = this.yearHoldings(year, currency);
+      const holdings = { ...yearHoldings.open, repaidBorrowed: yearHoldings.own.repaidBorrowed };
       const sharedSettles = this.settleList();
       const yearEnd = `${year}-12-31`;
       const sig = `${slices.map(([monthIndex, slice]) => `${monthIndex}:${slice.sig}`).join(',')}#${JSON.stringify(totals)}#${JSON.stringify(holdings)}#${JSON.stringify(sharedSettles)}`;
@@ -2546,7 +2574,7 @@
     }
   }
 
-  Object.assign(ExpenseStore, { sectionCalc, ensureCalc, runCalc, blockCalc, runBlockCalc, defaultBlockCalc, linkedMoneyBalance, CALC_NAMES, SECTION_ROLES, sectionKind, subsectionRole, defaultCalc, netSectionSummary, readStatus, statusless, sectionState, SECTION_STATES, BLOCK_NAMES, MONTH_NAMES, monthIdOf, iconFor, flattenMonth, monthDoc, readAmount, nameKey, safeKey, SPLIT_MODES, SPLIT_ROLE, splitShare, splitLabel,
+  Object.assign(ExpenseStore, { yearNeedsRepaidBackfill, sectionCalc, ensureCalc, runCalc, blockCalc, runBlockCalc, defaultBlockCalc, linkedMoneyBalance, CALC_NAMES, SECTION_ROLES, sectionKind, subsectionRole, defaultCalc, netSectionSummary, readStatus, statusless, sectionState, SECTION_STATES, BLOCK_NAMES, MONTH_NAMES, monthIdOf, iconFor, flattenMonth, monthDoc, readAmount, nameKey, safeKey, SPLIT_MODES, SPLIT_ROLE, splitShare, splitLabel,
     ALLOC_ROLE, normalizeAlloc, allocFor, allocTotal, SETTLE_MODES, SETTLE_MODE_LABELS, SETTLE_PRESETS, settleMode, settlePreset });
   // Anything the stored shared report is made of changing asks for a rebuild of it (after a pause), whichever part of the
   // app made the change.

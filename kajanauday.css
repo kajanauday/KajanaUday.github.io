@@ -254,6 +254,8 @@
     :root:not([data-theme="light"]) .ms-kv.is-holding.held { color: #94a3b8; }
     :root:not([data-theme="light"]) .ms-kv.is-holding.lent { color: #a78bfa; }
     :root:not([data-theme="light"]) .ms-kv.is-holding.borrowed { color: #f472b6; }
+    .ms-kv.is-holding.is-repaid { color: #64748b; }
+    :root:not([data-theme="light"]) .ms-kv.is-holding.is-repaid { color: #94a3b8; }
     .ms-kv + .ms-kv::before { content: "·"; padding: 0 6px; color: var(--line-strong); font-weight: 700; }
     .ms-code { min-width: 4ch; margin-right: 8px; color: var(--muted); font-weight: 600; }
     .ms-kv.income { color: var(--income); }
@@ -311,6 +313,8 @@
     :root:not([data-theme="light"]) .ledger-totals span.holding.held { color: #94a3b8; }
     :root:not([data-theme="light"]) .ledger-totals span.holding.lent { color: #a78bfa; }
     :root:not([data-theme="light"]) .ledger-totals span.holding.borrowed { color: #f472b6; }
+    .ledger-totals span.holding.is-repaid { color: #64748b; }
+    :root:not([data-theme="light"]) .ledger-totals span.holding.is-repaid { color: #94a3b8; }
     .ledger-sections { display: grid; gap: 6px; align-items: start; }
     .ledger-type-section { border: 0; background: transparent; padding: 0; margin: 0; }
     .ledger-type-section + .ledger-type-section { border-top: 0; }

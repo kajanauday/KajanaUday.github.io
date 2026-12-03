@@ -5,6 +5,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 require('../shared-ledger.js');
 require('../data-layer.js');
+require('../component-blueprints.js');
+require('../renderer-engine.js');
 const { ExpenseStore } = globalThis;
 
 const block = (name, kind, roles) => ({ name, type: 'net', kind, block: true, subsections: Object.keys(roles), roles, calc: ExpenseStore.defaultCalc(kind) });
@@ -129,6 +131,57 @@ test('money borrowed: not income; only interest paid is an expense, and what is 
   assert.equal(store.country(2026, 5, 'JPY')._meta.holdings.borrowed, 300000);
   assert.equal(store.yearbook(2026, 'JPY')._meta.holdings.borrowed, 300000);
   assert.equal(year.closing, 288000);
+});
+
+test('money borrowed and fully repaid: the net clears to 0, but what was repaid still shows', async () => {
+  const store = await storeWith(
+    { '2026_June': { JPY: { net: [net('Loan', 'Received', 500000)] } }, '2026_August': { JPY: { net: [net('Loan', 'Repaid', -500000)] } } },
+    { '2026_June': { JPY: { own: true, sections: [block('Loan', 'borrowed', { Received: 'borrow' })] } }, '2026_August': { JPY: { own: true, sections: [block('Loan', 'borrowed', { Repaid: 'borrow' })] } } },
+    ['2026', '2027']
+  );
+  const year = store.yearTotals(2026, 'JPY');
+  // Net borrowed cancels to 0 once repaid in full, same as before this change.
+  assert.equal(store.yearHoldings(2026, 'JPY').open.borrowed, 0);
+  // What was actually paid back stays visible even though the net is 0.
+  assert.equal(store.yearHoldings(2026, 'JPY').open.repaidBorrowed, 500000);
+  assert.equal(store.monthTotals(2026, 5, 'JPY').holdings.borrowed, 500000);
+  assert.equal(store.monthTotals(2026, 5, 'JPY').holdings.repaidBorrowed, 0);
+  assert.equal(store.monthTotals(2026, 7, 'JPY').holdings.borrowed, -500000);
+  assert.equal(store.monthTotals(2026, 7, 'JPY').holdings.repaidBorrowed, 500000);
+  await store.ensureMonth(2026, 5);
+  await store.ensureMonth(2026, 7);
+  assert.equal(store.country(2026, 7, 'JPY')._meta.holdings.repaidBorrowed, 500000);
+  assert.equal(store.yearbook(2026, 'JPY')._meta.holdings.repaidBorrowed, 500000);
+  // Repaying the loan is not an expense and does not move the closing balance beyond the cash that actually moved.
+  assert.equal(year.own.income, 0);
+  assert.equal(year.own.expenses, 0);
+  assert.equal(year.closing, 0);
+  // A repayment is a flow, not a balance: unlike `borrowed`, it must not carry forward onto a later year's own line.
+  assert.equal(store.yearHoldings(2027, 'JPY').own.repaidBorrowed, 0);
+  assert.equal(store.yearbook(2027, 'JPY')?._meta?.holdings?.repaidBorrowed || 0, 0);
+});
+
+test('the year line shows what was repaid, only on the year it was repaid in, and a backfill fills years saved without it', async () => {
+  const docs = { '2026_June': { JPY: { net: [net('Loan', 'Received', 500000)] } }, '2026_August': { JPY: { net: [net('Loan', 'Repaid', -500000)] } } };
+  const sections = { '2026_June': { JPY: { own: true, sections: [block('Loan', 'borrowed', { Received: 'borrow' })] } }, '2026_August': { JPY: { own: true, sections: [block('Loan', 'borrowed', { Repaid: 'borrow' })] } } };
+  const store = await storeWith(docs, sections, ['2026', '2027']);
+  const ctx = { esc: String, fmt: amount => String(amount), compact: amount => `${amount / 1000}K`, regions: store.currencies, keyOf: (y, m) => `${y}-${m}`, monthLabel: String, dayLabel: String };
+  const renderer = new globalThis.LedgerRenderer(store, ctx);
+  const state = { expandedMonths: new Set(), monthCurrencies: {} };
+  assert.match(renderer.yearCard(2026, state), /is-repaid[^>]*>✓ 500<span class="ms-unit">K<\/span>/);
+  assert.doesNotMatch(renderer.yearCard(2027, state), /is-repaid/);
+  // A year saved before the figure existed is found, and only if it has a Borrowed block.
+  const old = { monthSections: { '2026_June': { JPY: { sections: [block('Loan', 'borrowed', { Received: 'borrow' })] } } }, metadata: { entries: 1, currencies: ['JPY'], JPY: { holdings: { borrowed: 0 } } } };
+  assert.equal(ExpenseStore.yearNeedsRepaidBackfill(old), true);
+  assert.equal(ExpenseStore.yearNeedsRepaidBackfill({ ...old, metadata: { JPY: { holdings: { borrowed: 0, repaidBorrowed: 0 } } } }), false);
+  assert.equal(ExpenseStore.yearNeedsRepaidBackfill({ monthSections: {}, metadata: { JPY: { holdings: { borrowed: 0 } } } }), false);
+  const patches = [];
+  store.db.patch = async update => { patches.push(update); };
+  await store.backfillRepaidBorrowed(['2026']);
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0]['years/2026'].metadata.JPY.holdings.repaidBorrowed, 500000);
+  await store.backfillRepaidBorrowed([]);
+  assert.equal(patches.length, 1);
 });
 
 test('settlements still count as before', async () => {
