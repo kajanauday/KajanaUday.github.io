@@ -6740,7 +6740,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         showToast(parts.length ? `${parts.join(', ').replace(/^./, char => char.toUpperCase())}.` : 'No changes to save.');
       });
     }
-    // ---- Search (ledger-search.js): every entry and note, this year or all years, by word in either script ----
+    // ---- Search (ledger-search.js): every entry and note, by date or word in either script ----
     // Rows carry where they live (month or ★ event, section › subsection) and how to open them in the ledger.
     function searchRows(year) {
       const byId = new Map(transactions.map(item => [item.id, item]));
@@ -8578,10 +8578,130 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       let loading = '';
       let active = -1;
       let timer = null;
+      const dateWheelRowHeight = 21;
+      const dateValues = { from: '', to: '' };
+      const datePickers = [...dialog.querySelectorAll('[data-date-picker]')];
       const yearOf = () => currentMonth.getFullYear();
+      const padDatePart = value => String(value).padStart(2, '0');
+      const todayIso = () => {
+        const now = new Date();
+        return `${now.getFullYear()}-${padDatePart(now.getMonth() + 1)}-${padDatePart(now.getDate())}`;
+      };
+      const dateParts = value => {
+        const [year, month, day] = value.split('-').map(Number);
+        return { year, month, day };
+      };
+      const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
+      const formatWheelDate = value => {
+        const { year, month, day } = dateParts(value);
+        return `${padDatePart(day)}-${padDatePart(month)}-${String(year).slice(-2)}`;
+      };
+      const availableYears = () => [...new Set([...store.yearIds().map(Number), new Date().getFullYear()])].sort((a, b) => a - b);
+      const currentPickerDate = picker => dateValues[picker.dataset.datePicker] || todayIso();
+      const updatePickerLabel = picker => {
+        const value = dateValues[picker.dataset.datePicker];
+        picker.querySelector('[data-date-value]').textContent = value ? formatWheelDate(value) : 'DD-MM-YY';
+        picker.querySelector('[data-date-clear]').hidden = !value;
+      };
+      const wheelMarkup = (wheel, values, selected, preview, format) => {
+        wheel.replaceChildren();
+        values.forEach(value => {
+          const option = document.createElement('div');
+          option.className = 'date-wheel-option';
+          option.setAttribute('role', 'option');
+          option.setAttribute('aria-selected', String(selected !== null && value === selected));
+          option.setAttribute('aria-label', String(value));
+          option.dataset.value = String(value);
+          option.textContent = format(value);
+          wheel.append(option);
+        });
+        const focusValue = selected ?? preview;
+        if (selected === null) wheel.querySelector(`[data-value="${focusValue}"]`)?.setAttribute('data-preview', '');
+      };
+      const renderWheelPicker = picker => {
+        const wheelBox = picker.querySelector('[data-date-wheel]');
+        const { year, month, day } = dateParts(currentPickerDate(picker));
+        const selectedDate = dateValues[picker.dataset.datePicker] ? { year, month, day } : null;
+        const years = availableYears();
+        if (!years.includes(year)) years.push(year);
+        const columns = [
+          { part: 'day', values: Array.from({ length: daysInMonth(year, month) }, (_, index) => index + 1), selected: selectedDate?.day ?? null, preview: day, label: 'Day', format: padDatePart },
+          { part: 'month', values: Array.from({ length: 12 }, (_, index) => index + 1), selected: selectedDate?.month ?? null, preview: month, label: 'Month', format: padDatePart },
+          { part: 'year', values: years.sort((a, b) => a - b), selected: selectedDate?.year ?? null, preview: year, label: 'Year', format: value => String(value).slice(-2) }
+        ];
+        wheelBox.replaceChildren();
+        columns.forEach(({ part, values, selected, preview, label, format }) => {
+          const column = document.createElement('div');
+          column.className = 'date-wheel';
+          column.dataset.datePart = part;
+          column.dataset.dateLabel = label;
+          column.tabIndex = 0;
+          column.setAttribute('role', 'listbox');
+          column.setAttribute('aria-label', label);
+          wheelMarkup(column, values, selected, preview, format);
+          wheelBox.append(column);
+          const center = selected ?? preview;
+          const centerScrollTop = Math.max(0, values.indexOf(center)) * dateWheelRowHeight + dateWheelRowHeight / 2;
+          column.scrollTop = centerScrollTop;
+          let scrollReady = false;
+          requestAnimationFrame(() => {
+            column.scrollTop = centerScrollTop;
+            requestAnimationFrame(() => { scrollReady = true; });
+          });
+          column.addEventListener('click', event => {
+            const option = event.target.closest('[data-value]');
+            if (option) {
+              const index = values.indexOf(Number(option.dataset.value));
+              column.scrollTop = index * dateWheelRowHeight + dateWheelRowHeight / 2;
+              setPickerPart(picker, part, Number(option.dataset.value), part !== 'day');
+            }
+          });
+          let settleTimer = null;
+          let previousScrollTop = column.scrollTop;
+          column.addEventListener('scroll', () => {
+            if (!scrollReady) return;
+            if (column.scrollTop === previousScrollTop) return;
+            previousScrollTop = column.scrollTop;
+            clearTimeout(settleTimer);
+            settleTimer = setTimeout(() => {
+              const options = [...column.querySelectorAll('[data-value]')];
+              const index = Math.max(0, Math.min(Math.round((column.scrollTop - dateWheelRowHeight / 2) / dateWheelRowHeight), options.length - 1));
+              const option = options[index];
+              if (option) setPickerPart(picker, part, Number(option.dataset.value), part !== 'day');
+            }, 120);
+          }, { passive: true });
+          column.addEventListener('keydown', event => {
+            if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'].includes(event.key)) return;
+            event.preventDefault();
+            const options = [...column.querySelectorAll('[data-value]')];
+            const index = Math.max(0, Math.min(Math.round((column.scrollTop - dateWheelRowHeight / 2) / dateWheelRowHeight) + (event.key === 'ArrowDown' || event.key === 'PageDown' ? 1 : -1), options.length - 1));
+            column.scrollTo({ top: index * dateWheelRowHeight + dateWheelRowHeight / 2, behavior: 'smooth' });
+          });
+        });
+      };
+      function setPickerPart(picker, part, value, rebuild = false) {
+        const key = picker.dataset.datePicker;
+        const current = dateParts(currentPickerDate(picker));
+        current[part] = value;
+        current.day = Math.min(current.day, daysInMonth(current.year, current.month));
+        const selectedDate = `${current.year}-${padDatePart(current.month)}-${padDatePart(current.day)}`;
+        dateValues[key] = selectedDate;
+        updatePickerLabel(picker);
+        if (rebuild) renderWheelPicker(picker);
+        else picker.querySelectorAll('.date-wheel').forEach(column => {
+          const selected = current[column.dataset.datePart];
+          column.querySelectorAll('[data-value]').forEach(option => {
+            option.setAttribute('aria-selected', String(Number(option.dataset.value) === selected));
+            option.removeAttribute('data-preview');
+          });
+        });
+        run();
+      }
       const showScope = () => dialog.querySelectorAll('[data-search-scope]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.searchScope === scope));
-        if (button.dataset.searchScope === 'year') button.textContent = String(yearOf());
+        const currentYearOnly = scope === 'year';
+        button.setAttribute('aria-label', currentYearOnly ? 'Limit search to the current year' : 'Search all years');
+        button.title = currentYearOnly ? 'Limit search to the current year' : 'Search all years';
       });
       const rowsEls = () => [...list.querySelectorAll('[data-search-jump]')];
       const setActive = index => {
@@ -8591,12 +8711,24 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         rows[active]?.scrollIntoView({ block: 'nearest' });
       };
       const draw = () => {
-        if (query.length < 2) {
+        const selectedFrom = dateValues.from;
+        const selectedTo = dateValues.to;
+        const from = selectedFrom || selectedTo;
+        const to = selectedTo || selectedFrom;
+        if (selectedFrom && selectedTo && from > to) {
           termsEl.innerHTML = '';
-          list.innerHTML = '<p class="search-empty">Type a word in Telugu or English. It is also searched in the other script and by its meaning.</p>';
+          list.innerHTML = '<p class="search-empty">The start date must be on or before the end date.</p>';
           return;
         }
-        const found = LedgerSearch.results(searchRows(scope === 'year' ? yearOf() : null), terms);
+        const hasDateFilter = Boolean(selectedFrom || selectedTo);
+        if (query.length < 2 && !hasDateFilter) {
+          termsEl.innerHTML = '';
+          list.innerHTML = '<p class="search-empty">Search in Telugu or English, or choose a date or date range.</p>';
+          return;
+        }
+        const found = LedgerSearch.results(searchRows(scope === 'year' ? yearOf() : null), terms, {
+          from, to, includeAll: query.length < 2
+        });
         termsEl.innerHTML = LedgerSearch.termsHtml(terms, found.counts, escapeHtml);
         list.innerHTML = (loading ? `<p class="search-empty"><i class="ti ti-loader-2 search-spin" aria-hidden="true"></i> Loading ${loading}…</p>` : '') + LedgerSearch.resultsHtml(found, terms, ledgerCtx);
         setActive(0);
@@ -8615,7 +8747,17 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const run = () => {
         query = input.value.trim();
         const asked = query;
-        if (query.length < 2) { terms = []; return draw(); }
+        const hasDateFilter = Boolean(dateValues.from || dateValues.to);
+        if (dateValues.from && dateValues.to && dateValues.from > dateValues.to) {
+          draw();
+          return;
+        }
+        if (query.length < 2) {
+          terms = [];
+          draw();
+          if (hasDateFilter) ensureLoaded();
+          return;
+        }
         LedgerSearch.expand(query, next => {
           if (asked !== query) return; // a newer query has started
           terms = next;
@@ -8627,6 +8769,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         if (dialog.open) return input.focus();
         showScope();
         dialog.showModal();
+        datePickers.forEach(renderWheelPicker);
         input.focus();
         input.select();
         run();
@@ -8644,6 +8787,17 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         clearTimeout(timer);
         timer = setTimeout(run, 220);
       });
+      datePickers.forEach(picker => {
+        const key = picker.dataset.datePicker;
+        updatePickerLabel(picker);
+        renderWheelPicker(picker);
+        picker.querySelector('[data-date-clear]').addEventListener('click', () => {
+          dateValues[key] = '';
+          updatePickerLabel(picker);
+          renderWheelPicker(picker);
+          run();
+        });
+      });
       input.addEventListener('keydown', event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault();
@@ -8656,9 +8810,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         }
       });
       dialog.querySelectorAll('[data-search-scope]').forEach(button => button.addEventListener('click', () => {
-        scope = button.dataset.searchScope;
+        scope = scope === 'year' ? 'all' : 'year';
         showScope();
-        input.focus();
         run();
       }));
       list.addEventListener('click', event => {

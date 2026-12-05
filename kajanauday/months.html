@@ -19,16 +19,16 @@
   </script>
   <title>Kajana Uday Expenses | Monthly ledger</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="../kajanauday.css?v=20261203a">
+  <link rel="stylesheet" href="../kajanauday.css?v=20261205j">
   <script src="../firebase-config.js?v=20261012a" defer></script>
   <script src="../firebase-auth.js?v=20261103a" defer></script>
   <script src="../offline-store.js?v=20261110c" defer></script>
   <script src="../shared-ledger.js?v=20261114f" defer></script>
   <script src="../data-layer.js?v=20261203a" defer></script>
-  <script src="../ledger-search.js?v=20261101b" defer></script>
+  <script src="../ledger-search.js?v=20261205b" defer></script>
   <script src="../component-blueprints.js?v=20261203a" defer></script>
   <script src="../renderer-engine.js?v=20261203a" defer></script>
-  <script src="../kajanauday.js?v=20261203a" defer></script>
+  <script src="../kajanauday.js?v=20261205m" defer></script>
 </head>
 <body data-page="months">
   <header class="topbar ledger-topbar">
@@ -251,12 +251,27 @@
 
   <dialog class="modal search-dialog" id="search-dialog" aria-label="Search entries">
     <div class="search-box">
-      <i class="ti ti-search" aria-hidden="true"></i>
-      <input id="search-input" type="search" placeholder="Search in Telugu or English" aria-label="Search" aria-controls="search-results" autocomplete="off" spellcheck="false" enterkeyhint="search">
-      <div class="search-scope" role="group" aria-label="Where to search">
-        <button type="button" data-search-scope="year" aria-pressed="true">This year</button>
-        <button type="button" data-search-scope="all" aria-pressed="false">All years</button>
+      <div class="search-date-picker" data-date-picker="from">
+        <div class="search-date-head">
+          <span class="search-date-label">From</span>
+          <output class="search-date-value" data-date-value>DD-MM-YY</output>
+          <button type="button" class="search-date-clear" data-date-clear aria-label="Clear start date" title="Clear start date" hidden><i class="ti ti-x" aria-hidden="true"></i></button>
+        </div>
+        <div class="date-wheel-columns" data-date-wheel></div>
       </div>
+      <label class="search-text-wrap">
+        <i class="ti ti-search" aria-hidden="true"></i>
+        <input id="search-input" type="search" placeholder="Search text or date" aria-label="Search text or date" aria-controls="search-results" autocomplete="off" spellcheck="false" enterkeyhint="search">
+      </label>
+      <div class="search-date-picker" data-date-picker="to">
+        <div class="search-date-head">
+          <span class="search-date-label">To</span>
+          <output class="search-date-value" data-date-value>DD-MM-YY</output>
+          <button type="button" class="search-date-clear" data-date-clear aria-label="Clear end date" title="Clear end date" hidden><i class="ti ti-x" aria-hidden="true"></i></button>
+        </div>
+        <div class="date-wheel-columns" data-date-wheel></div>
+      </div>
+      <button type="button" class="search-scope" data-search-scope="year" aria-label="Limit search to the current year" title="Limit search to the current year" aria-pressed="true"><span aria-hidden="true"></span></button>
       <button type="button" class="search-close" data-close-dialog aria-label="Close search" title="Close (Esc)"><i class="ti ti-x" aria-hidden="true"></i></button>
     </div>
     <div class="search-terms" id="search-terms" aria-live="polite"></div>

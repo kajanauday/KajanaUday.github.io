@@ -7,8 +7,8 @@
 // Romanising Telugu is done here. English to Telugu script asks Google Input Tools and falls back to the simple rules
 // below; meanings come from Google Translate, then MyMemory. Only the search word is sent, never ledger data, and
 // answers are cached for the session.
-// Matching is case-insensitive on description, comment and note text, plus a loose comparison of both sides spelled
-// in Latin letters, so "gold" also finds గోల్డ్ when no service can be reached.
+// Matching is case-insensitive on dates, description, comment and note text, plus a loose comparison of both sides
+// spelled in Latin letters, so "gold" also finds గోల్డ్ when no service can be reached.
 // The app gathers the rows (with their year, month, section and amounts) and draws what results() returns with
 // resultsHtml(); this file never touches the store or the page.
 (function (global) {
@@ -169,20 +169,31 @@
     return out + esc(value.slice(at));
   }
 
+  function dateSearchText(date) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ''));
+    if (!match) return String(date || '');
+    const [, year, month, day] = match;
+    const shortYear = year.slice(-2);
+    return `${date} ${day}-${month}-${shortYear} ${day}-${month}-${year} ${day}/${month}/${shortYear} ${day}/${month}/${year} ${month}-${year} ${month}-${shortYear}`;
+  }
+
   // rows: [{ id, year, date, kind: 'entry' | 'note', description, comment, parent?, type, amount, property, where, crumbs,
   //          category, section, jump }]
   // Returns { entries: matched rows newest first, subsections: [{ year, name, type, property, count, total, jump }],
   // counts: { typed, script, meaning } }.
-  function results(rows, terms) {
+  function results(rows, terms, { from = '', to = '', includeAll = false } = {}) {
     const test = matcher(terms);
     const counts = { typed: 0, script: 0, meaning: 0 };
     const entries = [];
     const subsections = new Map();
     rows.forEach(row => {
-      const kinds = test(`${row.description} \u0001 ${row.comment || ''}`);
-      if (kinds) {
+      const lowerBound = from || to;
+      const upperBound = to || from;
+      if ((lowerBound && row.date < lowerBound) || (upperBound && row.date > upperBound)) return;
+      const kinds = test(`${dateSearchText(row.date)} \u0001 ${row.description} \u0001 ${row.comment || ''}`);
+      if (kinds || includeAll) {
         entries.push(row);
-        kinds.forEach(kind => { counts[kind] += 1; });
+        kinds?.forEach(kind => { counts[kind] += 1; });
       }
       if (row.kind !== 'entry') return;
       const named = test(row.category) || test(row.section);
@@ -232,11 +243,29 @@
     const subsHtml = subsections.length ? `<section class="search-group"><h3 class="search-group-head"><span>Subsections</span><small>${subsections.length}</small></h3>${subsections.map(group =>
       `<button type="button" class="search-row is-sub" ${jumpAttr(group.jump)} data-search-index="${index++}"><span class="search-when">${group.year}</span><span class="search-main"><span class="search-desc">${highlight(group.name, terms, esc)}</span><span class="search-crumbs">${group.eventName ? `★ ${esc(group.eventName)} · ` : ''}${highlight(group.section, terms, esc)} · ${group.count} ${group.count === 1 ? 'entry' : 'entries'} in ${group.months.size} ${group.months.size === 1 ? 'place' : 'places'}</span></span><strong class="search-amount ${group.type}">${ctx.fmt(group.total, group.property)}</strong></button>`).join('')}</section>` : '';
     const shown = entries.slice(0, limit);
-    const years = [...new Set(shown.map(row => row.year))];
-    const entriesHtml = years.map(year => {
-      const rows = shown.filter(row => row.year === year);
-      return `<section class="search-group"><h3 class="search-group-head"><span>${year}</span><small>${rows.length} ${rows.length === 1 ? 'result' : 'results'}</small><span class="search-sums">${totals(rows, ctx)}</span></h3>${rows.map(row =>
-        `<button type="button" class="search-row${row.kind === 'note' ? ' is-note' : ''}" ${jumpAttr(row.jump)} data-search-index="${index++}"><span class="search-when">${esc(ctx.dayLabel(row.date))}</span><span class="search-main"><span class="search-desc">${row.kind === 'note' ? '<i class="ti ti-corner-down-right" aria-hidden="true"></i>' : ''}${highlight(row.description, terms, esc)}${row.comment ? `<span class="search-comment">${highlight(row.comment, terms, esc)}</span>` : ''}</span><span class="search-crumbs">${esc(row.where)} · ${esc(row.crumbs)}${row.kind === 'note' && row.parent ? ` · in ${esc(row.parent)}` : ''}</span></span><strong class="search-amount ${row.type}">${ctx.fmt(row.amount, row.property)}<small>${ctx.regions[row.property]?.code || ''}</small></strong></button>`).join('')}</section>`;
+    const months = new Map();
+    shown.forEach(row => {
+      const monthKey = `${row.year}|${row.where}`;
+      const month = months.get(monthKey) || { year: row.year, where: row.where, entries: [], sections: new Map() };
+      month.entries.push(row);
+      const sectionKey = `${row.property}|${row.type}|${lower(row.section)}`;
+      const section = month.sections.get(sectionKey) || { name: row.section, type: row.type, property: row.property, subsections: new Map() };
+      const subsectionKey = lower(row.category);
+      const subsection = section.subsections.get(subsectionKey) || { name: row.category, entries: [] };
+      subsection.entries.push(row);
+      section.subsections.set(subsectionKey, subsection);
+      month.sections.set(sectionKey, section);
+      months.set(monthKey, month);
+    });
+    const rowHtml = row =>
+      `<button type="button" class="search-row${row.kind === 'note' ? ' is-note' : ''}" ${jumpAttr(row.jump)} data-search-index="${index++}"><span class="search-when">${esc(ctx.dayLabel(row.date))}</span><span class="search-main"><span class="search-desc">${row.kind === 'note' ? '<i class="ti ti-corner-down-right" aria-hidden="true"></i>' : ''}${highlight(row.description, terms, esc)}${row.comment ? `<span class="search-comment">${highlight(row.comment, terms, esc)}</span>` : ''}</span><span class="search-crumbs">${esc(row.where)} · ${esc(row.crumbs)}${row.kind === 'note' && row.parent ? ` · in ${esc(row.parent)}` : ''}</span></span><strong class="search-amount ${row.type}">${ctx.fmt(row.amount, row.property)}<small>${ctx.regions[row.property]?.code || ''}</small></strong></button>`;
+    const entriesHtml = [...months.values()].map(month => {
+      const sectionsHtml = [...month.sections.values()].map(section =>
+        `<section class="search-ledger-section"><h4>${highlight(section.name, terms, esc)}</h4>${[...section.subsections.values()].map(subsection =>
+          `<div class="search-ledger-subsection"><h5>${highlight(subsection.name, terms, esc)}</h5>${subsection.entries.map(rowHtml).join('')}</div>`
+        ).join('')}</section>`
+      ).join('');
+      return `<section class="search-month-card"><header class="search-month-head"><span class="search-month-title">${esc(month.where)}</span><small>${month.entries.length} ${month.entries.length === 1 ? 'result' : 'results'}</small><span class="search-sums">${totals(month.entries, ctx)}</span></header>${sectionsHtml}</section>`;
     }).join('');
     const more = entries.length > limit ? `<p class="search-empty">Showing the newest ${limit} of ${entries.length}. Add a word to narrow it down.</p>` : '';
     return subsHtml + entriesHtml + more;
