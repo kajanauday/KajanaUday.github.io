@@ -383,23 +383,12 @@
     hold: { first: 'Held', less: 'Got back', more: 'Held more' },
     savings: { first: 'Saved', less: 'Withdrawn', more: 'Saving more' }
   };
-  const MONEY_STATUS_WORDS = {
-    borrowed: { settled: 'Repaid', partial: 'Partly repaid' },
-    lent: { settled: 'Repaid', partial: 'Partly repaid' },
-    hold: { settled: 'Returned', partial: 'Partly returned' },
-    savings: { settled: 'Withdrawn', partial: 'Partly withdrawn' }
-  };
   const MoneyTag = (entry, moneyKind, moneyRole, ctx) => {
     if (!moneyKind || (entry.moneyRole || moneyRole) !== MONEY_ROLE[moneyKind]) return '';
     const total = Number(entry._meta?.total) || 0;
     if (!total) return '';
     const part = total < 0 ? 'less' : entry.moneyRef ? 'more' : 'first';
-    const words = MONEY_WORDS[moneyKind];
-    const status = entry.moneyStatus ? MONEY_STATUS_WORDS[moneyKind]?.[entry.moneyStatus] : '';
-    const statusTag = status
-      ? `<span class="money-tag-status is-${moneyKind} is-${entry.moneyStatus}" title="${ctx.esc(`${status} status for this ${moneyKind} entry`)}">${ctx.esc(status)}</span>`
-      : '';
-    return `<span class="money-tag is-${moneyKind} is-${part}" data-money-pane data-entry-id="${ctx.esc(entry.id)}" title="${ctx.esc(`${part === 'less' ? 'Takes from the balance' : part === 'more' ? 'Adds to the balance' : 'The original amount'} — click to manage it`)}">${ctx.esc(words[part])}</span>${statusTag}`;
+    return `<span class="money-tag is-${moneyKind} is-${part}" data-money-pane data-entry-id="${ctx.esc(entry.id)}" aria-label="Open this entry in Money" title="Open this entry in Money"><i class="ti ti-briefcase" aria-hidden="true"></i></span>`;
   };
   const isRepay = entry => String(entry.cleared?.id || '').startsWith('rp:');
   // An entry the buffer settled by itself: the label, with what it took and a pointer to the settle pane in its tooltip.

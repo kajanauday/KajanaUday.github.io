@@ -2,9 +2,13 @@
 // Groups: names live in groups/<id>; entries, sections and subsections say which groups they are in.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 require('../shared-ledger.js');
 require('../data-layer.js');
 const { ExpenseStore } = globalThis;
+const appSource = fs.readFileSync(path.join(__dirname, '..', 'kajanauday.js'), 'utf8');
 
 const sec = (name, extra = {}) => ({ name, type: 'expense', subsections: ['Food', 'Rent'], ...extra });
 async function make() {
@@ -70,4 +74,52 @@ test('a group added to a note is written with the note', async () => {
   const doc = writes.map(update => update['months/2026_January']).find(Boolean);
   const dinner = doc.JPY.expenses[0].entries.find(entry => entry.description === 'Dinner');
   assert.deepEqual(dinner.notes.find(item => item.description === 'Main').groups, ['g1']);
+});
+
+test('groups open and close as a standalone page, and group marks select its detail', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'kajanauday', 'months.html'), 'utf8');
+  assert.match(html, /<main class="people-page group-page" id="groups-page" hidden>/);
+  assert.match(html, /<div class="group-page-content" id="groups-content">/);
+
+  const sourceFunction = name => {
+    const match = appSource.match(new RegExp(`\\n    (?:async )?function ${name}\\(`));
+    assert.ok(match, `missing ${name}`);
+    const start = match.index + 1;
+    return appSource.slice(start, appSource.indexOf('\n    }\n', start) + 7);
+  };
+  const elements = new Map([
+    ['#groups-page', { hidden: true }],
+    ['#ledger', { hidden: false }],
+    ['#groups-content', { innerHTML: '' }]
+  ]);
+  const location = { hash: '' };
+  const history = { pushState(_state, _title, url) { location.hash = url; }, back() {} };
+  const context = vm.createContext({
+    document: { querySelector: selector => elements.get(selector) },
+    store: { groups: { g1: { name: 'Japan trip' } }, ensureAllYears: async () => {} },
+    location, history, window: { scrollTo() {} },
+    moneyPageOpen: () => false, peoplePageOpen: () => false,
+    markTopBar() {}, showToast() {}
+  });
+  vm.runInContext(`
+    const groupPageState = { id: null };
+    const groupsPage = () => document.querySelector('#groups-page');
+    const groupsPageOpen = () => Boolean(groupsPage() && !groupsPage().hidden);
+    function groupViewHtml(id) { return 'detail:' + id; }
+    function groupIndexHtml() { return 'index'; }
+    ${sourceFunction('renderGroupsPage')}
+    ${sourceFunction('openGroupsPage')}
+    ${sourceFunction('closeGroupsPage')}
+    globalThis.api = { openGroupsPage, closeGroupsPage };
+  `, context);
+
+  await context.api.openGroupsPage('g1');
+  assert.equal(elements.get('#groups-page').hidden, false);
+  assert.equal(elements.get('#ledger').hidden, true);
+  assert.equal(elements.get('#groups-content').innerHTML, 'detail:g1');
+  assert.equal(location.hash, '#groups');
+
+  context.api.closeGroupsPage({ fromHistory: true });
+  assert.equal(elements.get('#groups-page').hidden, true);
+  assert.equal(elements.get('#ledger').hidden, false);
 });

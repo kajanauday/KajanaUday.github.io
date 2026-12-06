@@ -94,14 +94,14 @@ test('a context-created original can override its subsection default role for on
   assert.match(html, /data-money-role="borrow"/);
 });
 
-test('money source entries show the matching returned or repaid status beside their source tag', () => {
+test('money source entries keep an icon-only link and hide the status label', () => {
   const statuses = [
-    ['borrowed', 'borrow', 'settled', 'Repaid'],
-    ['lent', 'lend', 'partial', 'Partly repaid'],
-    ['hold', 'hold', 'settled', 'Returned'],
-    ['savings', 'save', 'partial', 'Partly withdrawn']
+    ['borrowed', 'borrow', 'settled'],
+    ['lent', 'lend', 'partial'],
+    ['hold', 'hold', 'settled'],
+    ['savings', 'save', 'partial']
   ];
-  statuses.forEach(([kind, role, status, label]) => {
+  statuses.forEach(([kind, role, status]) => {
     const html = globalThis.LedgerBlueprints.EntryRow({
       id: `source-${kind}`, date: '2026-08-01', description: `${kind} source`, place: '',
       amount: 100000, type: 'net', property: 'JPY', moneyRole: role, moneyStatus: status,
@@ -111,7 +111,8 @@ test('money source entries show the matching returned or repaid status beside th
     }, {
       esc: String, fmt: amount => String(amount), dayLabel: String
     });
-    assert.match(html, new RegExp(`money-tag-status is-${kind} is-${status}[^>]*>${label}<`));
+    assert.match(html, new RegExp(`class="money-tag is-${kind} is-first"[^>]*data-money-pane[^>]*aria-label="Open this entry in Money"[^>]*><i class="ti ti-briefcase"`));
+    assert.doesNotMatch(html, /money-tag-status|Returned|Repaid|Withdrawn|Partly/);
   });
 });
 

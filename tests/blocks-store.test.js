@@ -320,6 +320,7 @@ test('a partial repayment keeps a stable link to its original money entry when s
   const repayment = {
     id: 'repayment-entry', property: 'JPY', date: '2026-07-14', section: 'Annayya', category: 'Repaid',
     type: 'net', description: 'Repaid for “Annayya”', amount: -125000, moneyId: 'ml-source', moneyRole: 'borrow',
+    moneyPaymentId: 'payment-2026-07',
     moneyRef: { date: source.date, description: source.description, section: source.section, category: source.category }
   };
   const sourceDoc = ExpenseStore.monthDoc([source]);
@@ -332,9 +333,19 @@ test('a partial repayment keeps a stable link to its original money entry when s
   assert.equal(reloadedSource.moneyRole, 'borrow');
   assert.equal(reloadedRepayment.amount, -125000);
   assert.equal(reloadedRepayment.moneyId, reloadedSource.moneyId);
+  assert.equal(reloadedRepayment.moneyPaymentId, 'payment-2026-07');
   assert.deepEqual(reloadedRepayment.moneyRef, {
     date: source.date, description: source.description, section: source.section, category: source.category
   });
+  const rendered = ExpenseStore.prototype.buildEntry.call({
+    transactions: [reloadedRepayment],
+    entryTotal: id => id === reloadedRepayment.id ? reloadedRepayment.amount : 0
+  }, reloadedRepayment);
+  assert.equal(rendered.moneyPaymentId, 'payment-2026-07');
+  const buffer = { ...repayment, id: 'repayment-buffer', moneyId: undefined, moneyRef: undefined, moneyBuffer: true };
+  const bufferDoc = ExpenseStore.monthDoc([buffer]);
+  const reloadedBuffer = ExpenseStore.flattenMonth('2026_July', { JPY: bufferDoc.JPY }, ['JPY'])[0];
+  assert.equal(reloadedBuffer.moneyBuffer, true);
 });
 
 test('a hold refund keeps its link to the matching Income entry after saving and reloading', () => {

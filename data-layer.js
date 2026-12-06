@@ -276,6 +276,8 @@
         ...(row.moneyId ? { moneyId: String(row.moneyId) } : {}),
         ...(row.moneyRole ? { moneyRole: String(row.moneyRole) } : {}),
         ...(row.moneyFlowKey ? { moneyFlowKey: String(row.moneyFlowKey) } : {}),
+        ...(row.moneyPaymentId ? { moneyPaymentId: String(row.moneyPaymentId) } : {}),
+        ...(row.moneyBuffer ? { moneyBuffer: true } : {}),
         ...(row.moneyRef?.date && row.moneyRef?.description ? {
           moneyRef: {
             date: String(row.moneyRef.date),
@@ -2590,6 +2592,8 @@
             ...(item.moneyRef.category ? { category: String(item.moneyRef.category) } : {})
           } } : {})
         } : {}),
+        ...(item.moneyPaymentId ? { moneyPaymentId: String(item.moneyPaymentId) } : {}),
+        ...(item.moneyBuffer ? { moneyBuffer: true } : {}),
         ...(moneyStatus ? { moneyStatus } : {}),
         section: item.section, category: item.category, type: item.type, property: item.property, eventId: item.eventId || null,
         _meta: { total: this.entryTotal(item.id), children: subEntries.length },

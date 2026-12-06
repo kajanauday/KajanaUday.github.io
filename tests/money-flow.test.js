@@ -48,38 +48,32 @@ for (const [kind, title, role] of [['borrowed', 'Borrowed', 'borrow'], ['lent', 
   });
 }
 
-test('money sections, subsections and entries expose scoped amount actions while CRUD stays in Money', async () => {
-  const w = world();
-  const source = w.source('borrowed', { month: '2026-08' });
-  const note = { ...source, id: 'note-on-source', parentId: source.id, description: 'Payment note' };
-  w.transactions.push(note);
-  const common = { mKey: '2026-08', property: 'inr' };
-  const targets = [
-    { ...common, kind: 'section', section: 'Borrowed', kindOf: 'borrowed', label: 'Borrowed' },
-    { ...common, kind: 'subsection', section: 'Borrowed', category: 'Direct entries', kindOf: 'borrowed', label: 'Direct entries' },
-    { ...common, kind: 'entry', id: source.id, label: source.description },
-    { ...common, kind: 'note', id: note.id, parentId: source.id, label: note.description }
-  ];
+test('money sections, subsections, entries and notes only navigate to their Money page', async () => {
+  for (const kind of ['lent', 'borrowed', 'hold', 'savings']) {
+    const w = world();
+    const section = `${kind} section`;
+    const source = w.source(kind, { month: '2026-08', section });
+    const note = { ...source, id: 'note-on-source', parentId: source.id, description: 'Payment note' };
+    w.transactions.push(note);
+    const common = { mKey: '2026-08', property: 'inr' };
+    const targets = [
+      { ...common, kind: 'group', group: kind, label: kind },
+      { ...common, kind: 'section', section, kindOf: kind, label: section },
+      { ...common, kind: 'subsection', section, category: 'Direct entries', kindOf: kind, label: 'Direct entries' },
+      { ...common, kind: 'entry', id: source.id, label: source.description },
+      { ...common, kind: 'note', id: note.id, parentId: source.id, label: note.description }
+    ];
 
-  for (const target of targets) {
-    const actions = w.api.menuActions(target, { addAt() {} });
-    assert.equal(actions.at(-1).label, 'Manage in Money');
-    assert.equal(actions.at(-1).read, true);
-    if (target.kind === 'note') {
-      assert.equal(actions.length, 1, 'notes only navigate to Money');
-      continue;
+    for (const target of targets) {
+      const actions = w.api.menuActions(target, { addAt() {} });
+      assert.equal(actions.length, 1, `${kind} ${target.kind} has no amount controls`);
+      assert.equal(actions[0].label, 'Manage in Money');
+      assert.equal(actions[0].read, true);
+      await actions[0].run();
+      assert.equal(w.api.mp.mpState.kind, kind);
+      assert.match(w.document.querySelector('#mp-boxes').innerHTML, new RegExp(section));
     }
-    const manage = actions.find(action => action.label === 'Manage amount');
-    assert.ok(manage, `${target.kind} can manage the balance`);
-    assert.deepEqual([...manage.submenu.items.map(item => item.label)], [
-      'Add more to this borrowing', 'Repay borrowing', 'Create new borrowing entry'
-    ]);
   }
-  assert.equal(w.api.moneyKindForLedgerForm({ dataset: { entryId: source.id } }), 'borrowed');
-  const subsectionMenu = w.api.menuActions(targets[1], { addAt() {} });
-  await subsectionMenu[0].submenu.items[2].run();
-  assert.equal(w.api.mp.mpState.form, 'inr|Borrowed');
-  assert.equal(w.api.mp.mpState.formSub, '');
 });
 
 test('creating a new item from a month target opens its Money box and subsection form', async () => {
@@ -116,7 +110,7 @@ test('a hold refund is also posted as month income, and both movements stay in o
   assert.equal(box.balance, 60000);
   const table = w.api.mp.moneyBoxHtml(box, 'hold');
   assert.equal((table.match(/class="pp-list"/g) || []).length, 1, 'one combined table');
-  assert.ok(table.includes('Security deposit') && table.includes('Got back'));
+  assert.ok(table.includes('Security deposit') && table.includes('Returned'));
 });
 
 test('an amount can be anything from 1 up to what is open, on any one entry', async () => {
@@ -139,6 +133,43 @@ test('several entries chosen together are paid oldest first, each part written o
   assert.equal(w.balance(b, 'borrowed'), 40000);
   const paid = w.transactions.filter(row => row.amount < 0).map(row => [row.moneyId === a.moneyId ? 'A' : 'B', row.amount]);
   assert.deepEqual(paid, [['A', -50000], ['B', -10000]]);
+});
+
+test('one payment links allocations across sections, and an entry can link to several payments', async () => {
+  const w = world();
+  const first = w.source('borrowed', { section: 'Family', description: 'Family loan', amount: 50000, day: '01' });
+  const second = w.source('borrowed', { section: 'Bank', description: 'Bank loan', amount: 50000, day: '02' });
+  const shared = { kind: 'borrowed', ids: [first.id, second.id], global: true, selection: { section: 'Family' }, where: { section: 'Family', category: 'Repayments' } };
+  await w.touch({ ...shared, amount: 600, month: '2026-10', date: '2026-10-20' });
+  await w.touch({ kind: 'borrowed', ids: [second.id], global: true, selection: { section: 'Bank', entryId: second.id }, where: { section: 'Family', category: 'Repayments' }, amount: 100, month: '2026-11', date: '2026-11-05' });
+
+  const allocations = w.transactions.filter(row => row.moneyId && row.moneyRef && row.moneyPaymentId && row.amount < 0);
+  const firstPayment = allocations.filter(row => row.date === '2026-10-20');
+  const secondPayment = allocations.filter(row => row.date === '2026-11-05');
+  assert.deepEqual(firstPayment.map(row => [row.moneyId, row.amount]), [[first.moneyId, -50000], [second.moneyId, -10000]]);
+  assert.equal(new Set(firstPayment.map(row => row.moneyPaymentId)).size, 1, 'one payment groups its split allocations');
+  assert.notEqual(firstPayment[0].moneyPaymentId, secondPayment[0].moneyPaymentId, 'separate payments have separate ids');
+  assert.ok(firstPayment.every(row => row.section === 'Family' && row.category === 'Repayments'));
+  assert.deepEqual(allocations.filter(row => row.moneyId === second.moneyId).map(row => row.moneyPaymentId).sort(), [firstPayment[0].moneyPaymentId, secondPayment[0].moneyPaymentId].sort());
+  assert.equal(w.balance(first, 'borrowed'), 0);
+  assert.equal(w.balance(second, 'borrowed'), 30000);
+});
+
+test('a Money-page payment is displayed in each source card return lane', async () => {
+  const w = world();
+  const family = w.source('borrowed', { section: 'Family', description: 'Family loan', amount: 50000, day: '01' });
+  const bank = w.source('borrowed', { section: 'Bank', description: 'Bank loan', amount: 50000, day: '02' });
+  await w.touch({
+    kind: 'borrowed', ids: [family.id, bank.id], global: true, selection: { section: 'Family' },
+    where: { section: 'Family', category: 'Repayments', perSource: true },
+    amount: 600, month: '2026-10', date: '2026-10-20'
+  });
+  const familyBox = w.api.mp.moneyBoxes('borrowed').find(item => item.name === 'Family');
+  const bankBox = w.api.mp.moneyBoxes('borrowed').find(item => item.name === 'Bank');
+  assert.equal(familyBox.rows.filter(row => row.dir === 'out').reduce((sum, row) => sum + row.amount, 0), 50000);
+  assert.equal(bankBox.rows.filter(row => row.dir === 'out').reduce((sum, row) => sum + row.amount, 0), 10000);
+  assert.ok(w.api.mp.moneyBoxHtml(bankBox, 'borrowed').includes('Bank loan'));
+  assert.ok(w.api.mp.moneyBoxHtml(bankBox, 'borrowed').includes('Repaid'));
 });
 
 test('nothing ticked means the whole section, oldest first', async () => {
@@ -250,17 +281,28 @@ test('"more" needs one entry when the section has several', async () => {
   assert.equal(w.balance(a, 'lent'), 10000);
 });
 
-test('a closed lent or held remainder clears the balance and is recorded as an expense', async () => {
+test('a partial return closes only the remainder as an expense, not as another repayment', async () => {
   for (const kind of ['lent', 'hold']) {
     const w = world();
     const a = w.source(kind, { amount: 100000 });
     await w.touch({ kind, ids: [a.id], amount: 700, remainderTreatment: 'current' });
     assert.equal(w.balance(a, kind), 0);
-    const closed = w.transactions.find(row => row.moneyId === a.moneyId && row.amount === -30000);
+    const closed = w.transactions.find(row => row.moneyId === a.moneyId && row.moneyRole === (kind === 'hold' ? 'kept' : 'writeoff'));
     assert.ok(closed, `${kind}: the outstanding balance is closed`);
+    assert.equal(closed.amount, 30000);
+    assert.equal(closed.description, kind === 'hold' ? 'Amount kept' : 'Amount written off');
     const expense = w.transactions.find(row => row.type === 'expense');
     assert.equal(expense.amount, 30000);
     assert.equal(expense.category, 'Closed remainder');
+    assert.equal(expense.description, closed.description, 'the expense is generic, not nested under the original item name');
+    const box = w.api.mp.moneyBoxes(kind).find(item => item.name === a.section);
+    assert.equal(box.out, 100000, 'only the original amount is counted as money out');
+    assert.equal(box.inn, 70000, 'only the actual part returned is counted as money in');
+    assert.equal(box.balance, 0);
+    assert.equal(box.rows.find(row => row.item.id === closed.id).dir, '', 'the closed remainder is not labeled as cash returned');
+    if (kind === 'hold') {
+      assert.equal(w.transactions.find(row => row.type === 'income').amount, 70000, 'only the actual refund is income');
+    }
   }
 });
 
@@ -304,7 +346,7 @@ test('a multi-entry partial close allocates repayments and each remainder agains
   await w.touch({ kind: 'lent', ids: [a.id, b.id], amount: 1200, remainderTreatment: 'current' });
   assert.equal(w.balance(a, 'lent'), 0);
   assert.equal(w.balance(b, 'lent'), 0);
-  const closingRows = w.transactions.filter(row => row.moneyId && row.amount === -30000);
+  const closingRows = w.transactions.filter(row => row.moneyId && row.moneyRole === 'writeoff' && row.amount === 30000);
   assert.equal(closingRows.length, 1);
   assert.equal(closingRows[0].moneyId, b.moneyId);
   const expense = w.transactions.find(row => row.type === 'expense');

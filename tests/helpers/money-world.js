@@ -46,6 +46,8 @@ function world({ viewer = false } = {}) {
   const monthsSet = new Set(['2026']);
   const transactions = [];
   const toasts = [];
+  const confirmations = [];
+  const trashList = [];
   const document = fakeDocument();
   const own = (year, monthIndex, property) => {
     const key = `${year}-${String(monthIndex + 1).padStart(2, '0')}|${property}`;
@@ -53,21 +55,31 @@ function world({ viewer = false } = {}) {
     return sectionsByMonth.get(key);
   };
   const store = {
-    currencies: { inr: { code: 'INR' } },
+    currencies: { inr: { code: 'INR' }, jpy: { code: 'JPY' } },
     year: y => monthsSet.has(String(y)),
     yearIds: () => [...monthsSet],
     ensureMonth: async () => {}, ensureAllYears: async () => {},
     ownSections: own, sections: own,
     saveMonthSections: async () => {},
+    trashList,
+    addTrash: async item => { trashList.unshift({ ...item, id: `trash-${trashList.length + 1}` }); },
+    removeTrash: async id => { const at = trashList.findIndex(item => item.id === id); if (at >= 0) trashList.splice(at, 1); },
+    realSettleList: () => [], repaySignature: () => null,
     linkedSections: (link, property) => [...sectionsByMonth].flatMap(([key, list]) => key.endsWith(`|${property}`)
       ? list.filter(section => section.link === link).map(section => ({ year: Number(key.slice(0, 4)), monthIndex: Number(key.slice(5, 7)) - 1, section })) : []),
-    entryTotal: id => { const row = transactions.find(item => item.id === id); return row ? Number(row.amount) : 0; }
+    entryTotal: id => {
+      const row = transactions.find(item => item.id === id);
+      if (!row) return 0;
+      const notes = transactions.filter(item => item.parentId === id);
+      return notes.length ? notes.reduce((sum, item) => sum + Number(item.amount), 0) : Number(row.amount);
+    }
   };
   let seq = 0;
   const context = vm.createContext({
-    ExpenseStore, document, window: { scrollTo() {}, addEventListener() {}, LedgerBlueprints: { DIRECT_SUBSECTION: 'Direct entries', GROUPS: { savings: { title: 'Savings', one: 'savings pot' }, hold: { title: 'On hold', one: 'hold' }, lent: { title: 'Lent out', one: 'lending' }, borrowed: { title: 'Borrowed', one: 'borrowing' }, settlement: { title: 'Settlements', one: 'settlement' } } } },
+    ExpenseStore, document, window: { scrollTo() {}, addEventListener() {}, confirm: message => { confirmations.push(message); return true; }, LedgerBlueprints: { DIRECT_SUBSECTION: 'Direct entries', GROUPS: { savings: { title: 'Savings', one: 'savings pot' }, hold: { title: 'On hold', one: 'hold' }, lent: { title: 'Lent out', one: 'lending' }, borrowed: { title: 'Borrowed', one: 'borrowing' }, settlement: { title: 'Settlements', one: 'settlement' } } } },
     location: { hash: '' }, history: { pushState() {}, back() {} },
     console, Intl, Date, Promise, Map, Set, Math, Number, String, Array, Object, JSON,
+    currentMonth: new Date(2026, 9, 1),
     store, transactions, SHORT_MONTHS: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
     showToast: message => toasts.push(message), viewOnly: () => toasts.push('view only'),
     trackSave: () => {}, saveTransactions: () => {}, renderLedger: () => {},
@@ -76,7 +88,7 @@ function world({ viewer = false } = {}) {
     regions: store.currencies, isViewer: viewer,
     exactMoney: (minor) => (Math.abs(Number(minor || 0)) / 100).toFixed(2).replace(/\.00$/, ''),
     ppDay: date => { const [y, m, d] = String(date).split('-'); return d + '.' + m + '.' + y.slice(-2); },
-    peoplePageOpen: () => false, closePeoplePage: () => {}, markTopBar: () => {},
+    peoplePageOpen: () => false, closePeoplePage: () => {}, groupsPageOpen: () => false, closeGroupsPage: () => {}, markTopBar: () => {},
     deleteRow: ({ entryId }) => { for (let i = transactions.length - 1; i >= 0; i--) if (transactions[i].id === entryId || transactions[i].parentId === entryId) transactions.splice(i, 1); },
     monthLabel: date => `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][date.getMonth()]} ${date.getFullYear()}`,
     formatMoney: minor => String(Number(minor) / 100)
@@ -106,12 +118,13 @@ function world({ viewer = false } = {}) {
     const clipboard = null;
     const pasteFits = () => null;
     const sortModes = {};
-    ${        ['moneyBalance', 'linkLegacyMoneyItems', 'syncHoldIncome', 'openCloseDialog', 'writeMoney', 'closeOpenTotal', 'saveClose', 'unlinkedMoneyBalance', 'openMoneyPicker', 'setupCloseDialog', 'addDirectEntry', 'stampMoneyLink', 'dateFromForm', 'saveEntryDraft', 'ppWhereChanged', 'moneyDir', 'moneyDelta', 'moneyBoxes', 'moneyEntryFormHtml', 'moneySubFormHtml', 'moneyRowHtml', 'moneyBoxHtml', 'moneyNewPaneHtml', 'renderMoneyPage', 'moneySectionIn', 'moneyMonthFor', 'moneyCreateSection', 'moneyAddEntry', 'moneyAddSubsection', 'moneyEdit', 'moneyRename', 'moneyPageTarget', 'openMoneyPage', 'closeMoneyPage', 'openMoneyPageForEntry', 'setupMoneyPage', 'moneyKindForLedgerSection', 'moneyKindForLedgerEntry', 'moneyKindForLedgerForm', 'menuActions'].map(fn).join('\n')}
-    globalThis.api = { mp: { setupMoneyPage, mpState, moneyBoxes, moneyBoxHtml, renderMoneyPage, moneyAddEntry, moneyAddSubsection, moneyCreateSection, moneyEdit, moneyRename, moneyPageTarget, openMoneyPage, closeMoneyPage, openMoneyPageForEntry, moneyNewPaneHtml, moneyEntryFormHtml }, openCloseDialog, saveClose, saveEntryDraft, openMoneyPicker, setupCloseDialog, moneyBalance, moneyKindForLedgerForm, menuActions, closeState, draft: () => ({ ledgerDraft, entryDraft, revealKey }) };
+    function renderTrashDialog() {}
+    ${        ['moneyBalance', 'linkLegacyMoneyItems', 'syncHoldIncome', 'openCloseDialog', 'writeMoney', 'closeOpenTotal', 'saveClose', 'unlinkedMoneyBalance', 'openMoneyPicker', 'setupCloseDialog', 'addDirectEntry', 'stampMoneyLink', 'dateFromForm', 'saveEntryDraft', 'ppWhereChanged', 'moneyDir', 'moneyDelta', 'moneyBoxes', 'moneyEntryFormHtml', 'moneySubFormHtml', 'moneyNoteFormHtml', 'moneyRowHtml', 'moneyBoxHtml', 'moneyNewPaneHtml', 'renderMoneyPage', 'moneySectionIn', 'moneyMonthFor', 'moneyCreateSection', 'moneyAddEntry', 'moneyAddSubsection', 'moneyEdit', 'moneySaveNote', 'moneyRename', 'moneySetCardClosed', 'moneyDeleteCard', 'moneyPageTarget', 'openMoneyPage', 'closeMoneyPage', 'openMoneyPageForEntry', 'setupMoneyPage', 'moneyKindForLedgerSection', 'moneyKindForLedgerEntry', 'moneyKindForLedgerForm', 'menuActions', 'deleteRow', 'releasePayments', 'updateTrashBadge', 'restoreTrash'].map(fn).join('\n')}
+    globalThis.api = { mp: { setupMoneyPage, mpState, moneyBoxes, moneyBoxHtml, renderMoneyPage, moneyAddEntry, moneyAddSubsection, moneyCreateSection, moneyEdit, moneySaveNote, moneyRename, moneySetCardClosed, moneyDeleteCard, moneyPageTarget, openMoneyPage, closeMoneyPage, openMoneyPageForEntry, moneyNewPaneHtml, moneyEntryFormHtml }, openCloseDialog, saveClose, saveEntryDraft, openMoneyPicker, setupCloseDialog, moneyBalance, moneyKindForLedgerForm, menuActions, closeState, deleteRow, restoreTrash, draft: () => ({ ledgerDraft, entryDraft, revealKey }) };
   `, context);
   const api = context.api;
   const money = {
-    store, transactions, toasts, document, api,
+    store, transactions, toasts, confirmations, document, api,
     sections: (month = '2026-10', property = 'inr') => own(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, property),
     // An original entry, as the entry form writes it into a section's own entries (or a subsection of the user's).
     source(kind, { month = '2026-08', day = '10', amount = 100000, description = 'Loan', section, category = 'Direct entries' } = {}) {
@@ -126,9 +139,9 @@ function world({ viewer = false } = {}) {
       return row;
     },
     // The whole path a person takes: choose a Money-pane action, choose historical entries, enter an amount, save.
-    async touch({ kind, ids = [], how = 'less', month = '2026-10', date, amount, label = '', paymentMode = 'partial', remainderTreatment = 'carry', where = null, targetDate = '' }) {
+    async touch({ kind, ids = [], how = 'less', month = '2026-10', date, amount, label = '', paymentMode = 'partial', remainderTreatment = 'carry', where = null, targetDate = '', selection = null, global = false }) {
       toasts.length = 0;
-      await api.openMoneyPicker(month, 'inr', { kind, how, where, targetDate });
+      await api.openMoneyPicker(month, 'inr', { kind, how, where, targetDate, selection, global });
       api.setupCloseDialog();
       const list = document.querySelector('#money-picker-list');
       const handler = list.listeners.click;
@@ -137,10 +150,14 @@ function world({ viewer = false } = {}) {
       const cards = list.innerHTML.split('<div class="mp-section"').slice(1).map(part => [...part.matchAll(/<input type="checkbox" value="([^"]+)"/g)].map(m => m[1]));
       const rowsOfKind = id => transactions.find(row => row.id === id);
       const mine = cards.find(card => (ids.length ? card.includes(ids[0]) : rowsOfKind(card[0])?.section && ({ borrowed: 'Borrowed', lent: 'Lent out', hold: 'On hold', savings: 'Savings' }[kind] === rowsOfKind(card[0]).section))) || cards[0] || [];
-      const boxes = mine.map(id => ({ value: id, checked: ids.includes(id) }));
+      const presetIds = [...list.innerHTML.matchAll(/<input type="checkbox" value="([^"]+)" checked/g)].map(match => match[1]);
+      const chosenIds = ids.length ? ids : selection ? presetIds : [];
+      const available = global ? cards.flat() : mine;
+      const boxes = available.map(id => ({ value: id, checked: chosenIds.includes(id) }));
+      if (global) list.querySelectorAll = () => boxes;
       const card = { querySelectorAll: () => boxes };
-      const choice = { dataset: { moneyPickKind: kind, moneyHow: how }, closest: () => card };
-      const event = { target: { closest: sel => (sel === '[data-money-how]' ? choice : null) } };
+      const choice = { dataset: { moneyPickKind: kind, moneyHow: how, ...(global ? { moneyHowGlobal: how } : {}) }, closest: () => card };
+      const event = { target: { closest: sel => (sel === '[data-money-how], [data-money-how-global]' ? choice : null) } };
       document.querySelector('#money-picker-dialog').dataset.targetMonth = month;
       await handler(event);
       // the repayment dialog is now open: fill it in the way the form would be, and save

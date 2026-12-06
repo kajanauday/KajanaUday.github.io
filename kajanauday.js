@@ -135,7 +135,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         description: `Returned from hold: ${item.description}`,
         place: '',
         amount: Math.abs(Number(item.amount)),
-        moneyFlowKey: key
+        moneyFlowKey: key,
+        ...(item.moneyPaymentId ? { moneyPaymentId: item.moneyPaymentId } : {})
       };
       if (existing) Object.assign(existing, fields);
       else transactions.push(fields);
@@ -255,7 +256,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     async function openMoneyPicker(mKey, property, options = {}) {
       if (isViewer) return viewOnly();
       const [targetYear, targetMonthIndex] = yearMonthOf(mKey);
-      const { kind: onlyKind = '', how = '', where = null, targetDate = '' } = options;
+      const { kind: onlyKind = '', how = '', where = null, targetDate = '', selection = null, global = false } = options;
       if (onlyKind && !CLOSE_TEXT[onlyKind]) return showToast('Choose a valid money type.');
       const cutoff = targetDate || `${mKey}-31`;
       const locations = [];
@@ -294,9 +295,12 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         }).filter(Boolean).sort((a, b) => a.source.date.localeCompare(b.source.date)
           || a.source.description.localeCompare(b.source.description));
       const list = document.querySelector('#money-picker-list');
-      // Laid out like the month: a heading for each block (Borrowed, Lent out, On hold, Savings) that opens onto its sections, a tick beside
-      // each entry (and one for the whole section), and the buttons at the end of each section. Money is repaid, or given back, against
-      // a whole section, or the entries ticked in it; tick nothing to use the whole section.
+      // The list follows the month hierarchy. Contextually selected section, subsection, or entry targets start checked; global actions
+      // can include more entries or sections before their amounts are allocated oldest first.
+      const selectedByContext = source => Boolean(selection
+        && (!selection.section || source.section === selection.section)
+        && (!selection.category || source.category === selection.category)
+        && (!selection.entryId || source.id === selection.entryId));
       const BLOCK_ORDER = ['savings', 'hold', 'lent', 'borrowed'];   // the order the month draws them in
       const firstOpen = BLOCK_ORDER.find(kind => sources.some(item => item.kind === kind));
       const groups = BLOCK_ORDER.filter(kind => !onlyKind || kind === onlyKind).map(kind => {
@@ -310,21 +314,40 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         });
         const body = entries.length ? [...sections.values()].map(group => {
           const total = group.rows.reduce((sum, row) => sum + row.balance, 0);
+          const categories = new Map();
+          group.rows.forEach(row => {
+            if (!categories.has(row.source.category)) categories.set(row.source.category, []);
+            categories.get(row.source.category).push(row);
+          });
+          const sectionChecked = group.rows.every(row => selectedByContext(row.source));
+          const rows = [...categories].map(([category, categoryRows]) => {
+            const subsectionChecked = categoryRows.every(row => selectedByContext(row.source));
+            return `<div class="mp-subsection" data-money-subsection>
+              <label class="mp-subsection-head"><input type="checkbox" data-money-sub-all aria-label="Every entry in ${escapeHtml(category)}"${subsectionChecked ? ' checked' : ''}><strong>${escapeHtml(category)}</strong><em>${formatMoney(categoryRows.reduce((sum, row) => sum + row.balance, 0), property)}</em></label>
+              <div class="mp-rows">${categoryRows.map(({ source, balance }) => `<label class="mp-row"><input type="checkbox" value="${escapeHtml(source.id)}"${selectedByContext(source) ? ' checked' : ''}><time>${escapeHtml(source.date.slice(8))} ${SHORT_MONTHS[Number(source.date.slice(5, 7)) - 1]}</time><span><b>${escapeHtml(source.description)}</b></span><em>${formatMoney(balance, property)}</em></label>`).join('')}</div>
+            </div>`;
+          }).join('');
           return `<div class="mp-section" data-money-section data-money-pick-kind="${kind}">
-            <label class="mp-section-head"><input type="checkbox" data-money-all aria-label="Every entry of ${escapeHtml(group.name)}"><strong>${escapeHtml(group.name)}</strong><em>${formatMoney(total, property)}</em></label>
-            <div class="mp-rows">${group.rows.map(({ source, balance }) => `<label class="mp-row"><input type="checkbox" value="${escapeHtml(source.id)}"><time>${escapeHtml(source.date.slice(8))} ${SHORT_MONTHS[Number(source.date.slice(5, 7)) - 1]}</time><span><b>${escapeHtml(source.description)}</b><small>${escapeHtml(source.category)}</small></span><em>${formatMoney(balance, property)}</em></label>`).join('')}</div>
-            <div class="mp-actions">${(how ? [how] : ['less', 'more']).map(action => `<button type="button" class="quiet-button" data-money-how="${action}" data-money-pick-kind="${kind}">${LINK_WORDS[kind][action]}</button>`).join('')}</div>
+            <label class="mp-section-head"><input type="checkbox" data-money-all aria-label="Every entry of ${escapeHtml(group.name)}"${sectionChecked ? ' checked' : ''}><strong>${escapeHtml(group.name)}</strong><em>${formatMoney(total, property)}</em></label>
+            ${rows}
+            ${global ? '' : `<div class="mp-actions">${(how ? [how] : ['less', 'more']).map(action => `<button type="button" class="quiet-button" data-money-how="${action}" data-money-pick-kind="${kind}">${LINK_WORDS[kind][action]}</button>`).join('')}</div>`}
           </div>`;
         }).join('') : '<p class="mp-none">Nothing open.</p>';
         return `<details class="mp-block is-${kind}${entries.length ? '' : ' is-empty'}"${kind === firstOpen ? ' open' : ''}><summary><i class="ti ti-chevron-right" aria-hidden="true"></i><strong>${escapeHtml(title)}</strong><span class="mp-count">${entries.length}</span><em class="mp-total">${entries.length ? formatMoney(blockTotal, property) : '·'}</em></summary>${body}</details>`;
       }).join('');
-      list.innerHTML = sources.length ? groups : `<p class="ledger-none">No open ${onlyKind ? window.LedgerBlueprints.GROUPS[onlyKind].title.toLowerCase() : 'savings, holds, lending, or borrowing'} found through ${cutoff}.</p>`;
+      const globalActions = global && sources.length
+        ? `<div class="mp-actions mp-global-actions">${(how ? [how] : ['less', 'more']).map(action => `<button type="button" class="quiet-button" data-money-how-global="${action}" data-money-pick-kind="${onlyKind}">${LINK_WORDS[onlyKind][action]}</button>`).join('')}</div>`
+        : '';
+      list.innerHTML = (sources.length ? groups + globalActions : `<p class="ledger-none">No open ${onlyKind ? window.LedgerBlueprints.GROUPS[onlyKind].title.toLowerCase() : 'savings, holds, lending, or borrowing'} found through ${cutoff}.</p>`);
       document.querySelector('#money-picker-where').textContent = `${regions[property]?.code || property} · recording in ${monthLabel(new Date(targetYear, targetMonthIndex, 1))}`;
       const dialog = document.querySelector('#money-picker-dialog');
       dialog.dataset.targetMonth = mKey;
       dialog.dataset.moneyWhere = where ? JSON.stringify(where) : '';
       dialog.dataset.targetDate = targetDate;
-      document.querySelector('#money-picker-hint').textContent = 'Choose the original amount to update. Tick one or more entries; with none ticked, the action applies to the whole section. The amount is entered next.';
+      dialog.dataset.moneySelectionRequired = String(Boolean(selection));
+      document.querySelector('#money-picker-hint').textContent = global
+        ? 'Choose one or more entries to link to this payment; amounts allocate oldest first. To add more, choose exactly one entry.'
+        : 'Choose the original amount to update. Tick one or more entries; with none ticked, the action applies to the whole section.';
       dialog.showModal();
     }
     // Records money moving on one original (or on several chosen together, oldest first): what came back, or what was added. `state` is
@@ -351,8 +374,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const role = CLOSE_TEXT[kind].role;
       const ref = { date: sourceDate, description: sourceDescription, section: sourceSection, category: state.sourceCategory };
       // The section the main entry goes in: the one chosen, else this series' own section in that month (made if need be).
-      const homeSection = sections => {
-        if (where?.section) {
+      const homeSection = (sections, sourceSectionName = sourceSection) => {
+        if (where?.section && !where?.perSource) {
           const named = sections.find(item => item.type === 'net' && item.name === where.section);
           if (named) {
             if (ExpenseStore.sectionKind(named) !== kind) return { error: `“${named.name}” is not a ${(window.LedgerBlueprints.GROUPS[kind] || {}).one || kind} section.` };
@@ -368,10 +391,10 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         }
         // This series' own section in that month; else the month's section of the same name and kind, even one another series' link runs through
         // (several originals share one section, and what ties an entry to its series is its moneyId, not the section); else a new one.
-        let section = sections.find(item => item.type === 'net' && item.link === link)
-          || sections.find(item => item.type === 'net' && item.name === sourceSection && ExpenseStore.sectionKind(item) === kind);
-        if (!section && sections.some(item => item.name === sourceSection)) return { error: `That month already has a different section called “${sourceSection}”. Rename one of them first.` };
-        if (!section) sections.push(section = { name: sourceSection, type: 'net', kind, block: true, subsections: [], roles: {}, calc: ExpenseStore.defaultCalc(kind) });
+        let section = (!where?.perSource && sections.find(item => item.type === 'net' && item.link === link))
+          || sections.find(item => item.type === 'net' && item.name === sourceSectionName && ExpenseStore.sectionKind(item) === kind);
+        if (!section && sections.some(item => item.name === sourceSectionName)) return { error: `That month already has a different section called “${sourceSectionName}”. Rename one of them first.` };
+        if (!section) sections.push(section = { name: sourceSectionName, type: 'net', kind, block: true, subsections: [], roles: {}, calc: ExpenseStore.defaultCalc(kind) });
         if (!section.link) section.link = link;
         return { section };
       };
@@ -406,9 +429,21 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const allocations = pool.map(src => {
         const paid = Math.min(paymentLeft, src.balance);
         paymentLeft -= paid;
-        return { source: src, paid, remaining: src.balance - paid };
+        const destination = where?.perSource ? homeSection(sections, src.sourceSection) : { section };
+        if (destination.error) return { source: src, paid, remaining: src.balance - paid, error: destination.error };
+        const category = where?.category ? ExpenseStore.safeKey(where.category) : direct;
+        if (!destination.section.subsections.includes(category)) destination.section.subsections.push(category);
+        (destination.section.roles ||= {})[category] = role;
+        return { source: src, paid, remaining: src.balance - paid, section: destination.section };
       });
+      const destinationError = allocations.find(allocation => allocation.error);
+      if (destinationError) return { error: destinationError.error };
+      const paymentId = newSharedKey('mp');
       const closedRows = isClosing ? allocations.filter(row => row.remaining > 0) : [];
+      const closedLabel = {
+        borrowed: 'Forgiven borrowing', savings: 'Lost savings',
+        hold: 'Amount kept', lent: 'Amount written off'
+      }[kind];
       const savedSections = new Map([[`${year}-${monthIndex}`, { year, monthIndex, sections }]]);
       const postingSection = (postingYear, postingMonthIndex, type) => {
         const key = `${postingYear}-${postingMonthIndex}`;
@@ -446,15 +481,13 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         posting.target = result.target;
         posting.category = result.category;
       }
-      allocations.forEach(({ source: src, paid }) => {
+      allocations.forEach(({ source: src, paid, section: targetSection }) => {
         if (paid > 0) {
           const category = where?.category ? ExpenseStore.safeKey(where.category) : direct;
-          if (!section.subsections.includes(category)) section.subsections.push(category);
-          (section.roles ||= {})[category] = role;
           const movement = {
-            id: newRowId(), property, date, section: section.name, category,
+            id: newRowId(), property, date, section: targetSection.name, category,
             description: label || src.sourceDescription, place: '', amount: -paid, type: 'net',
-            moneyId: src.moneyId, moneyRole: role,
+            moneyId: src.moneyId, moneyRole: role, moneyPaymentId: paymentId,
             moneyRef: { date: src.sourceDate, description: src.sourceDescription, section: src.sourceSection, category: src.sourceCategory }
           };
           transactions.push(movement);
@@ -463,26 +496,28 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       });
       for (const { src, remaining, accountingDate, target, category: postingCategory } of postings) {
         const category = where?.category ? ExpenseStore.safeKey(where.category) : direct;
-        if (!section.subsections.includes(category)) section.subsections.push(category);
-        (section.roles ||= {})[category] = role;
+        const targetSection = allocations.find(allocation => allocation.source.moneyId === src.moneyId)?.section || section;
+        const isMemoClose = kind === 'hold' || kind === 'lent';
         transactions.push({
-          id: newRowId(), property, date, section: section.name, category,
-          description: `${kind === 'borrowed' ? 'Forgiven borrowing' : 'Closed remainder'} for “${src.sourceDescription}”`,
-          place: '', amount: -remaining, type: 'net', moneyId: src.moneyId, moneyRole: role,
+          id: newRowId(), property, date, section: targetSection.name, category,
+          description: closedLabel, place: '', amount: isMemoClose ? remaining : -remaining, type: 'net', moneyId: src.moneyId,
+          moneyRole: kind === 'hold' ? 'kept' : kind === 'lent' ? 'writeoff' : role, moneyPaymentId: paymentId,
           moneyRef: { date: src.sourceDate, description: src.sourceDescription, section: src.sourceSection, category: src.sourceCategory }
         });
         const postedAmount = kind === 'savings' ? -remaining : remaining;
         transactions.push({
           id: newRowId(), property, date: accountingDate,
           section: target.name, category: postingCategory,
-          description: `${kind === 'borrowed' ? 'Forgiven borrowing' : kind === 'savings' ? 'Lost savings' : 'Closed remainder'} for “${src.sourceDescription}”`,
-          place: '', amount: postedAmount, type: kind === 'borrowed' || kind === 'savings' ? 'income' : 'expense'
+          description: closedLabel,
+          place: '', amount: postedAmount, type: kind === 'borrowed' || kind === 'savings' ? 'income' : 'expense',
+          moneyPaymentId: paymentId
         });
       }
       if (extra) {
         transactions.push({
           id: newRowId(), property, date, section: extraSection.name, category: extraSection.subsections[0],
-          description: `${extra.label} for “${sourceDescription}”`, place: '', amount: extra.amount, type: extra.type
+          description: `${extra.label} for “${sourceDescription}”`, place: '', amount: extra.amount, type: extra.type,
+          moneyPaymentId: paymentId
         });
       }
       savedSections.forEach(({ year: savedYear, monthIndex: savedMonthIndex, sections: savedMonthSections }) => {
@@ -643,8 +678,11 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         if (!positives) return;
         const open = Math.max(0, total);
         parts.forEach(({ year, monthIndex, section }) => {
-          if (open === 0 && !section.closed) { section.closed = true; section.closedOn = todayKey().slice(0, 10); section.autoClosed = true; changed.set(`${year}|${monthIndex}|${property}`, { year, monthIndex, property }); }
-          else if (open > 0 && section.closed && section.autoClosed) { delete section.closed; delete section.closedOn; delete section.autoClosed; changed.set(`${year}|${monthIndex}|${property}`, { year, monthIndex, property }); }
+          if (open === 0 && !section.closed && !section.moneyReopened) { section.closed = true; section.closedOn = todayKey().slice(0, 10); section.autoClosed = true; changed.set(`${year}|${monthIndex}|${property}`, { year, monthIndex, property }); }
+          else if (open > 0 && (section.moneyReopened || (section.closed && section.autoClosed))) {
+            delete section.moneyReopened; delete section.closed; delete section.closedOn; delete section.autoClosed;
+            changed.set(`${year}|${monthIndex}|${property}`, { year, monthIndex, property });
+          }
         });
       });
       changed.forEach(({ year, monthIndex, property }) => trackSave(store.saveMonthSections(year, monthIndex, property, store.ownSections(year, monthIndex, property))));
@@ -666,17 +704,23 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         if (full) form.elements.amount.value = exactMoney(closeOpenTotal(form.elements.date.value), closeState.property);
       });
       const picker = document.querySelector('#money-picker-dialog');
-      document.querySelector('#money-picker-list').addEventListener('click', event => {
+      const pickerList = document.querySelector('#money-picker-list');
+      pickerList.addEventListener('click', event => {
         const all = event.target.closest('[data-money-all]');
         if (all) { all.closest('[data-money-section]').querySelectorAll('.mp-row input[type="checkbox"]').forEach(box => { box.checked = all.checked; }); return; }
-        const choice = event.target.closest('[data-money-how]');
+        const subsectionAll = event.target.closest('[data-money-sub-all]');
+        if (subsectionAll) { subsectionAll.closest('[data-money-subsection]').querySelectorAll('.mp-row input[type="checkbox"]').forEach(box => { box.checked = subsectionAll.checked; }); return; }
+        const choice = event.target.closest('[data-money-how], [data-money-how-global]');
         if (!choice) return;
-        const card = choice.closest('[data-money-section]');
+        const globalAction = Boolean(choice.dataset.moneyHowGlobal);
+        const card = globalAction ? null : choice.closest('[data-money-section]');
         const { moneyPickKind: kind, moneyHow: how } = choice.dataset;
-        const boxes = [...card.querySelectorAll('.mp-row input[type="checkbox"]')];
+        const boxes = [...(globalAction ? document.querySelector('#money-picker-list') : card).querySelectorAll('.mp-row input[type="checkbox"]')];
         const ticked = boxes.filter(box => box.checked);
-        const chosen = (ticked.length ? ticked : boxes).map(box => transactions.find(item => item.id === box.value && !item.parentId)).filter(Boolean);
-        if (!chosen.length || !CLOSE_TEXT[kind]) return showToast('That original entry is no longer available.');
+        const chosenBoxes = ticked.length ? ticked : picker.dataset.moneySelectionRequired === 'true' ? [] : boxes;
+        const chosen = chosenBoxes.map(box => transactions.find(item => item.id === box.value && !item.parentId)).filter(Boolean);
+        if (!CLOSE_TEXT[kind]) return showToast('That original entry is no longer available.');
+        if (!chosen.length) return showToast(picker.dataset.moneySelectionRequired === 'true' ? 'Choose at least one original entry.' : 'That original entry is no longer available.');
         // Adding more goes to one entry: if the section has several, say which.
         if (how === 'more' && chosen.length > 1) return showToast('Tick the one entry you are adding to.');
         chosen.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
@@ -690,6 +734,19 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           return showToast('Could not determine where to record that action. Close the picker and try again.');
         }
         return openCloseDialog(first.date.slice(0, 7), first.property, first.id, kind, picker.dataset.targetMonth, how, rest.map(row => row.id), where, picker.dataset.targetDate);
+      });
+      pickerList.addEventListener('change', event => {
+        const section = event.target.closest('[data-money-section]');
+        if (!section) return;
+        const update = (control, boxes) => {
+          const checked = boxes.filter(box => box.checked).length;
+          control.checked = checked === boxes.length;
+          control.indeterminate = checked > 0 && checked < boxes.length;
+        };
+        section.querySelectorAll('[data-money-subsection]').forEach(subsection => {
+          update(subsection.querySelector('[data-money-sub-all]'), [...subsection.querySelectorAll('.mp-row input[type="checkbox"]')]);
+        });
+        update(section.querySelector('[data-money-all]'), [...section.querySelectorAll('.mp-row input[type="checkbox"]')]);
       });
     }
     // Opens a linked month (from the link on a section's heading).
@@ -2051,11 +2108,11 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     }
 
     // ---- The dustbin: the last 25 deleted things, restorable ----
-    function binSubsection(scope, { month, property, type, within, category }, items, adjust = [], settles = []) {
+    function binSubsection(scope, { month, property, type, within, category }, items, adjust = [], settles = [], extra = {}) {
       const holder = scope.own().find(item => item.type === type && (!within || item.name === within) && item.subsections.includes(category));
       trackSave(store.addTrash({
         kind: 'category', label: category, detail: `${scope.label} · ${property.toUpperCase()}${items.length ? ` · ${items.length} ${items.length === 1 ? 'item' : 'items'}` : ''}`,
-        mKey: month, property, type, within: within || '', category, items, adjust, settles,
+        mKey: month, property, type, within: within || '', category, items, adjust, settles, ...extra,
         sectionName: holder?.name || '', role: holder?.roles?.[category] || '', about: holder?.subAbout?.[category] || ''
       }));
     }
@@ -2068,7 +2125,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const button = document.querySelector('#trash-button');
       if (button) button.hidden = isViewer;
     }
-    const TRASH_KIND = { entry: ['receipt', 'Entry'], note: ['corner-down-right', 'Note'], category: ['folder', 'Subsection'], section: ['layout-list', 'Section'] };
+    const TRASH_KIND = { entry: ['receipt', 'Entry'], note: ['corner-down-right', 'Note'], category: ['folder', 'Subsection'], section: ['layout-list', 'Section'], 'money-card': ['cash', 'Money card'] };
     function openTrashDialog() {
       let dialog = document.querySelector('#trash-dialog');
       if (!dialog) {
@@ -2113,8 +2170,43 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         updateTrashBadge();
         renderTrashDialog();
         renderLedger();
+        if (moneyPageOpen()) renderMoneyPage();
         showToast(`Restored “${rec.label}”.`);
       };
+      if (rec.kind === 'money-card') {
+        const parts = rec.moneyCardSections || [];
+        const months = [...new Set([...parts.map(part => part.mKey), ...(rec.items || []).map(item => item.date.slice(0, 7))])];
+        try {
+          await Promise.all(months.map(mKey => {
+            const [year, monthIndex] = yearMonthOf(mKey);
+            return store.ensureMonth(year, monthIndex);
+          }));
+        } catch (error) {
+          return showToast('Could not load every month for this Money card. Try again.');
+        }
+        for (const { mKey, sectionData } of parts) {
+          const [year, monthIndex] = yearMonthOf(mKey);
+          const sections = store.ownSections(year, monthIndex, rec.property);
+          if (sections.some(item => item.name === sectionData.name)) {
+            return showToast(`A section named “${sectionData.name}” already exists in ${mKey}. Rename or remove it before restoring this card.`);
+          }
+        }
+        parts.forEach(({ mKey, sectionData }) => {
+          const [year, monthIndex] = yearMonthOf(mKey);
+          store.ownSections(year, monthIndex, rec.property).push(JSON.parse(JSON.stringify(sectionData)));
+          trackSave(store.saveMonthSections(year, monthIndex, rec.property, store.ownSections(year, monthIndex, rec.property)));
+        });
+        const items = JSON.parse(JSON.stringify(rec.items || []));
+        const stamp = Date.now().toString(36);
+        const renamed = new Map(items.map(item => [item.id, `${item.id}-r${stamp}`]));
+        items.forEach(item => {
+          item.id = renamed.get(item.id);
+          if (item.parentId && renamed.has(item.parentId)) item.parentId = renamed.get(item.parentId);
+          transactions.push(item);
+        });
+        saveTransactions();
+        return done();
+      }
       // Where it goes: the place it was deleted from; failing that, the month of the items themselves; failing that (nothing says where),
       // this month, and everything comes back inside a section called "Restored". The same section is used when the place is known but
       // its section or subsection is gone, so a restored entry always has somewhere to show.
@@ -2152,6 +2244,14 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         item.id = renamed.get(item.id);
         if (item.parentId && renamed.has(item.parentId)) item.parentId = renamed.get(item.parentId);
         transactions.push(item);
+      });
+      (rec.moneyLinks || []).forEach(link => {
+        const row = transactions.find(item => item.id === link.id);
+        const source = transactions.find(item => item.moneyId === link.moneyId && !item.moneyRef && !item.parentId);
+        if (row && source) {
+          Object.assign(row, { moneyId: link.moneyId, moneyRef: JSON.parse(JSON.stringify(link.moneyRef)) });
+          delete row.moneyBuffer;
+        }
       });
       // Its subsection (and section) must be on the month's list again, or the entry would have nowhere to show.
       const first = items.find(item => !item.parentId);
@@ -2206,12 +2306,13 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         renderLedger();
         return showToast('Nothing to delete. Refresh and try again.');
       }
-      if (['entry', 'category'].includes(kind) && rows.some(row => row.moneyId && !row.moneyRef
-        && transactions.some(item => item.moneyId === row.moneyId && item.moneyRef))) {
-        return showToast('This original entry has linked repayments. Delete those linked entries first.');
-      }
       const ids = new Set(rows.map(item => item.id));
       const doomed = new Set(transactions.filter(item => ids.has(item.id) || ids.has(item.parentId)));
+      const sourceMoneyIds = new Set(rows.filter(item => item.moneyId && !item.moneyRef).map(item => item.moneyId));
+      const moneyLinks = transactions.filter(item => sourceMoneyIds.has(item.moneyId) && item.moneyRef && !doomed.has(item))
+        .map(item => ({ id: item.id, moneyId: item.moneyId, moneyRef: JSON.parse(JSON.stringify(item.moneyRef)) }));
+      const releasedMoney = transactions.filter(item => moneyLinks.some(link => link.id === item.id))
+        .reduce((sum, item) => sum + Math.abs(Number(store.entryTotal(item.id)) || 0), 0);
       const moneyFlowKeys = new Set([...doomed].map(item => item.moneyFlowKey).filter(Boolean));
       if (moneyFlowKeys.size) transactions.filter(item => moneyFlowKeys.has(item.moneyFlowKey)).forEach(item => doomed.add(item));
       const notes = [...doomed].filter(item => item.parentId).length;
@@ -2230,14 +2331,24 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const unpaid = store.realSettleList().filter(settle => settle.via && signatures.has(settle.via)).map(({ year, ...saved }) => saved);
       const unpaidItems = unpaid.reduce((sum, settle) => sum + (settle.items || []).length, 0);
       const warning = unpaid.length ? ` It paid ${plural(unpaidItems, 'shared expense')}; they become open again (restoring it from the bin pays them again).` : '';
-      if (!window.confirm(`Delete ${label}${scope}${where}?${warning} This cannot be undone.`)) return;
+      const moneyWarning = moneyLinks.length
+        ? ` ${plural(moneyLinks.length, 'linked repayment')} (${formatMoney(releasedMoney, rows[0].property)}) will be unlinked and kept as buffer.`
+        : '';
+      if (!window.confirm(`Delete ${label}${scope}${where}?${moneyWarning}${warning} This cannot be undone.`)) return;
+      moneyLinks.forEach(link => {
+        const row = transactions.find(item => item.id === link.id);
+        if (!row) return;
+        delete row.moneyId;
+        delete row.moneyRef;
+        row.moneyBuffer = true;
+      });
       unpaid.forEach(settle => trackSave(store.removeSettle(settle.id)));
       // Into the dustbin first (with the adjustments shared payments make), so the delete can be undone.
       const adjust = [];
       [...doomed].forEach(item => releasePayments(item, adjust));
       const snapshot = [...doomed].map(item => JSON.parse(JSON.stringify(item)));
-      if (kind === 'category') binSubsection(rowScope, { month, property, type, within, category }, snapshot, adjust, unpaid);
-      else trackSave(store.addTrash({ kind, settles: unpaid, label: rows[0].description, detail: `${rows[0].date} · ${rows[0].property.toUpperCase()}`, mKey: month, property: rows[0].property, type: rows[0].type, items: snapshot, adjust }));
+      if (kind === 'category') binSubsection(rowScope, { month, property, type, within, category }, snapshot, adjust, unpaid, { moneyLinks });
+      else trackSave(store.addTrash({ kind, settles: unpaid, label: rows[0].description, detail: `${rows[0].date} · ${rows[0].property.toUpperCase()}`, mKey: month, property: rows[0].property, type: rows[0].type, items: snapshot, adjust, moneyLinks }));
       if (kind === 'category') {
         rowScope.own().filter(item => item.type === type && (!within || item.name === within)).forEach(item => {
           item.subsections = item.subsections.filter(name => name !== category);
@@ -4211,87 +4322,52 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     }
 
     // What is in a group: the entries (and the entries of its sections and subsections), by month, with totals.
-    const groupDialogState = { id: null };
+    const groupPageState = { id: null };
+    const groupsPage = () => document.querySelector('#groups-page');
+    const groupsPageOpen = () => Boolean(groupsPage() && !groupsPage().hidden);
     function groupEntriesOf(at) {
       return transactions.filter(item => !item.parentId && !item.eventId && item.property === at.property && item.date.startsWith(keyOf(at.year, at.monthIndex)) && item.type === at.type
         && item.section === at.section && (at.category === undefined || item.category === at.category));
     }
-    async function openGroupDialog(id = null) {
-      let dialog = document.querySelector('#group-dialog');
-      if (!dialog) {
-        dialog = document.createElement('dialog');
-        dialog.id = 'group-dialog';
-        dialog.className = 'modal month-dialog group-dialog';
-        document.body.append(dialog);
-        dialog.addEventListener('click', event => {
-          if (event.target.closest('[data-close-dialog]')) return dialog.close();
-          const open = event.target.closest('[data-group-view]');
-          if (open) return openGroupDialog(open.dataset.groupView);
-          if (event.target.closest('[data-group-index]')) return openGroupDialog(null);
-          const jump = event.target.closest('[data-group-jump]');
-          if (jump) { dialog.close(); return openSearchResult(JSON.parse(jump.dataset.groupJump)); }
-          const gid = groupDialogState.id;
-          if (event.target.closest('[data-group-more]')) { dialog.close(); return startGrouping(null, store.groupName(gid)); }
-          if (event.target.closest('[data-group-rename]')) {
-            const name = window.prompt('Group name', store.groupName(gid));
-            if (name && name.trim()) { trackSave(store.saveGroup(gid, { name: name.trim().replace(/\s+/g, ' ').slice(0, 40) })); renderLedger(); openGroupDialog(gid); }
-            return;
-          }
-          if (event.target.closest('[data-group-delete]')) {
-            if (!window.confirm(`Delete the group “${store.groupName(gid)}”? Nothing in it is deleted; only the grouping goes.`)) return;
-            trackSave(store.deleteGroup(gid));
-            renderLedger();
-            return openGroupDialog(null);
-          }
-          const colour = event.target.closest('[data-group-colour]');
-          if (colour) { trackSave(store.saveGroup(gid, { color: colour.dataset.groupColour })); renderLedger(); return openGroupDialog(gid); }
-          if (event.target.closest('[data-group-create]')) {
-            const input = dialog.querySelector('[name="newgroup"]');
-            const name = input.value.trim().replace(/\s+/g, ' ');
-            if (!name) return input.focus();
-            if (store.groupList().some(group => group.name.toLowerCase() === name.toLowerCase())) return showToast('That group already exists.');
-            const created = newSharedKey('gr');
-            trackSave(store.saveGroup(created, { name, color: GROUP_COLOURS[store.groupList().length % GROUP_COLOURS.length] }));
-            return openGroupDialog(created);
-          }
-          const take = event.target.closest('[data-group-remove]');
-          if (take) {
-            const ref = JSON.parse(take.dataset.groupRemove);
-            if (ref.kind === 'entry' || ref.kind === 'note') {
-              const row = transactions.find(entry => entry.id === ref.id);
-              if (row) { row.groups = (row.groups || []).filter(g => g !== gid); if (!row.groups.length) delete row.groups; saveTransactions(); }
-            } else {
-              const scope = panelScope(keyOf(ref.year, ref.monthIndex), ref.property);
-              const section = scope.own().find(entry => entry.type === ref.type && entry.name === ref.section);
-              if (section && ref.kind === 'section') { section.groups = (section.groups || []).filter(g => g !== gid); if (!section.groups.length) delete section.groups; }
-              if (section && ref.kind === 'subsection') {
-                const key = ExpenseStore.safeKey(ref.category);
-                section.subGroups[key] = (section.subGroups[key] || []).filter(g => g !== gid);
-                if (!section.subGroups[key].length) delete section.subGroups[key];
-                if (!Object.keys(section.subGroups).length) delete section.subGroups;
-              }
-              scope.save();
-            }
-            renderLedger();
-            return openGroupDialog(gid);
-          }
-        });
-        dialog.addEventListener('submit', event => event.preventDefault());
-      }
-      groupDialogState.id = id;
-      dialog.innerHTML = '<div class="modal-header"><div><p>Groups</p><h2>Loading…</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Close"><i class="ti ti-x" aria-hidden="true"></i></button></div>';
-      if (!dialog.open) dialog.showModal();
-      try { await store.ensureAllYears(); } catch (error) { /* Shows what is loaded. */ }
-      if (groupDialogState.id !== id) return;
-      dialog.innerHTML = id ? groupViewHtml(id) : groupIndexHtml();
+    async function openGroupsPage(id = null, { push = true } = {}) {
+      try { await store.ensureAllYears(); } catch (error) { return showToast('Could not load every year yet. Try again.'); }
+      if (moneyPageOpen()) closeMoneyPage({ fromHistory: true });
+      if (peoplePageOpen()) closePeoplePage({ fromHistory: true });
+      groupsPage().hidden = false;
+      document.querySelector('#ledger').hidden = true;
+      groupPageState.id = id && store.groups[id] ? id : null;
+      renderGroupsPage();
+      markTopBar();
+      window.scrollTo(0, 0);
+      if (push && !/^#groups/.test(location.hash)) history.pushState(null, '', '#groups');
     }
+    function closeGroupsPage({ fromHistory = false, clearRoute = false } = {}) {
+      if (!groupsPageOpen()) return;
+      groupsPage().hidden = true;
+      document.querySelector('#ledger').hidden = false;
+      markTopBar();
+      if (clearRoute && /^#groups/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+      else if (!fromHistory && /^#groups/.test(location.hash)) history.back();
+    }
+    function renderGroupsPage() {
+      if (!groupsPageOpen()) return;
+      if (groupPageState.id && !store.groups[groupPageState.id]) groupPageState.id = null;
+      document.querySelector('#groups-content').innerHTML = groupPageState.id
+        ? groupViewHtml(groupPageState.id)
+        : groupIndexHtml();
+    }
+    window.addEventListener('popstate', () => {
+      const wanted = /^#groups(?:\/|$)/.test(location.hash);
+      if (wanted && !groupsPageOpen()) openGroupsPage(null, { push: false });
+      else if (!wanted && groupsPageOpen()) closeGroupsPage({ fromHistory: true });
+    });
     function groupIndexHtml() {
       const rows = store.groupList().map(group => {
         const members = store.groupMembers(group.id);
         const count = members.entries.length + members.notes.length + members.sections.length + members.subsections.length;
         return `<button type="button" class="group-row" data-group-view="${escapeHtml(group.id)}" style="--g:${escapeHtml(group.color || GROUP_COLOURS[0])}"><span class="group-mark"><i class="ti ti-stack-2" aria-hidden="true"></i></span><b>${escapeHtml(group.name)}</b><small>${count} ${count === 1 ? 'thing' : 'things'}</small></button>`;
       }).join('') || '<p class="ledger-none">No groups yet. Right-click an entry, subsection or section and choose “Add to group…”, or make an empty one here.</p>';
-      return `<div class="modal-header"><div><p>Gather things from any month or year</p><h2>Groups</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Close"><i class="ti ti-x" aria-hidden="true"></i></button></div><div class="group-list">${rows}</div>${isViewer ? '' : '<div class="group-new"><input name="newgroup" maxlength="40" placeholder="New group name" autocomplete="off" aria-label="New group name"><button type="button" class="quiet-button" data-group-create>Create</button></div>'}`;
+      return `<div class="group-list">${rows}</div>${isViewer ? '' : '<form class="group-new" data-group-new-form><input name="newgroup" maxlength="40" placeholder="New group name" autocomplete="off" aria-label="New group name"><button type="submit" class="quiet-button" data-group-create>Create group</button></form>'}`;
     }
     function groupViewHtml(id) {
       const group = store.groups[id];
@@ -4333,7 +4409,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       rows.forEach(row => { const key = String(row.when).slice(0, 7); (months.get(key) || months.set(key, []).get(key)).push(row.html); });
       const body = [...months.entries()].map(([key, list]) => `<div class="card-link-month"><h4>${escapeHtml(monthLabel(new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1)))}</h4>${list.join('')}</div>`).join('') || '<p class="ledger-none">Nothing in this group yet. Press “Add more” and click rows in the ledger.</p>';
       const swatches = GROUP_COLOURS.map(colour => `<button type="button" class="group-swatch${colour === groupColour(id) ? ' is-on' : ''}" data-group-colour="${colour}" style="--g:${colour}" aria-label="Colour ${colour}"></button>`).join('');
-      return `<div class="modal-header"><div><p><button type="button" class="group-back" data-group-index><i class="ti ti-arrow-left" aria-hidden="true"></i> All groups</button></p><h2><span class="group-mark" style="--g:${escapeHtml(groupColour(id))}"><i class="ti ti-stack-2" aria-hidden="true"></i></span> ${escapeHtml(group.name)}</h2><p>${seen.size} ${seen.size === 1 ? 'entry' : 'entries'}${totalText ? ` · ${escapeHtml(totalText)}` : ''}</p></div><button type="button" class="icon-button" data-close-dialog aria-label="Close"><i class="ti ti-x" aria-hidden="true"></i></button></div>${isViewer ? '' : `<div class="group-tools">${swatches}<span></span><button type="button" class="quiet-button" data-group-more>Add more</button><button type="button" class="icon-button" data-group-rename aria-label="Rename group" title="Rename"><i class="ti ti-pencil" aria-hidden="true"></i></button><button type="button" class="icon-button" data-group-delete aria-label="Delete group" title="Delete group (nothing in it is deleted)"><i class="ti ti-trash" aria-hidden="true"></i></button></div>`}<div class="group-body">${body}</div>`;
+      return `<section class="group-view"><header class="group-view-head"><button type="button" class="quiet-button group-back" data-group-index><i class="ti ti-arrow-left" aria-hidden="true"></i> All groups</button><div class="group-view-title"><h2><span class="group-mark" style="--g:${escapeHtml(groupColour(id))}"><i class="ti ti-stack-2" aria-hidden="true"></i></span>${escapeHtml(group.name)}</h2><p>${seen.size} ${seen.size === 1 ? 'entry' : 'entries'}${totalText ? ` · ${escapeHtml(totalText)}` : ''}</p></div></header>${isViewer ? '' : `<div class="group-tools">${swatches}<span></span><button type="button" class="quiet-button" data-group-more>Add more</button><button type="button" class="icon-button" data-group-rename aria-label="Rename group" title="Rename"><i class="ti ti-pencil" aria-hidden="true"></i></button><button type="button" class="icon-button" data-group-delete aria-label="Delete group" title="Delete group (nothing in it is deleted)"><i class="ti ti-trash" aria-hidden="true"></i></button></div>`}<div class="group-body">${body}</div></section>`;
     }
     function groupRow({ jump, day, what, hint, amount, property, type, signed = false, remove }) {
       const negative = signed ? amount < 0 : type !== 'income' && !(type === 'net' && amount > 0);
@@ -4343,11 +4419,56 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     // group; while the bar is open a click on a row puts it in or takes it out instead of opening it.
     document.addEventListener('click', event => {
       const mark = event.target.closest('[data-group-open]');
-      if (mark) { event.preventDefault(); event.stopPropagation(); return openGroupDialog(mark.dataset.groupOpen); }
-      if (event.target.closest('#groups-button')) return openGroupDialog(null);
+      if (mark) { event.preventDefault(); event.stopPropagation(); return openGroupsPage(mark.dataset.groupOpen); }
+      if (event.target.closest('#groups-button')) return groupsPageOpen() ? closeGroupsPage() : openGroupsPage();
+      const groupsPanel = event.target.closest('#groups-page');
+      if (groupsPanel) {
+        const open = event.target.closest('[data-group-view]');
+        if (open) { groupPageState.id = open.dataset.groupView; return renderGroupsPage(); }
+        if (event.target.closest('[data-group-index]')) { groupPageState.id = null; return renderGroupsPage(); }
+        const jump = event.target.closest('[data-group-jump]');
+        if (jump) { closeGroupsPage({ fromHistory: true, clearRoute: true }); return openSearchResult(JSON.parse(jump.dataset.groupJump)); }
+        const gid = groupPageState.id;
+        if (event.target.closest('[data-group-more]')) { closeGroupsPage({ fromHistory: true, clearRoute: true }); return startGrouping(null, store.groupName(gid)); }
+        if (event.target.closest('[data-group-rename]')) {
+          const name = window.prompt('Group name', store.groupName(gid));
+          if (name && name.trim()) { trackSave(store.saveGroup(gid, { name: name.trim().replace(/\s+/g, ' ').slice(0, 40) })); renderLedger(); renderGroupsPage(); }
+          return;
+        }
+        if (event.target.closest('[data-group-delete]')) {
+          if (!window.confirm(`Delete the group “${store.groupName(gid)}”? Nothing in it is deleted; only the grouping goes.`)) return;
+          trackSave(store.deleteGroup(gid));
+          renderLedger();
+          groupPageState.id = null;
+          return renderGroupsPage();
+        }
+        const colour = event.target.closest('[data-group-colour]');
+        if (colour) { trackSave(store.saveGroup(gid, { color: colour.dataset.groupColour })); renderLedger(); return renderGroupsPage(); }
+        const take = event.target.closest('[data-group-remove]');
+        if (take) {
+          const ref = JSON.parse(take.dataset.groupRemove);
+          if (ref.kind === 'entry' || ref.kind === 'note') {
+            const row = transactions.find(entry => entry.id === ref.id);
+            if (row) { row.groups = (row.groups || []).filter(group => group !== gid); if (!row.groups.length) delete row.groups; saveTransactions(); }
+          } else {
+            const scope = panelScope(keyOf(ref.year, ref.monthIndex), ref.property);
+            const section = scope.own().find(entry => entry.type === ref.type && entry.name === ref.section);
+            if (section && ref.kind === 'section') { section.groups = (section.groups || []).filter(group => group !== gid); if (!section.groups.length) delete section.groups; }
+            if (section && ref.kind === 'subsection') {
+              const key = ExpenseStore.safeKey(ref.category);
+              section.subGroups[key] = (section.subGroups[key] || []).filter(group => group !== gid);
+              if (!section.subGroups[key].length) delete section.subGroups[key];
+              if (!Object.keys(section.subGroups).length) delete section.subGroups;
+            }
+            scope.save();
+          }
+          renderLedger();
+          return renderGroupsPage();
+        }
+      }
       if (event.target.closest('#people-button')) return openPeopleDialog();
       if (event.target.closest('#money-button')) return moneyPageOpen() ? closeMoneyPage() : openMoneyPage(mpState.kind);
-      if (event.target.closest('#month-button')) { if (moneyPageOpen()) closeMoneyPage(); if (peoplePageOpen()) closePeoplePage(); return; }
+      if (event.target.closest('#month-button')) { if (moneyPageOpen()) closeMoneyPage(); if (peoplePageOpen()) closePeoplePage(); if (groupsPageOpen()) closeGroupsPage({ fromHistory: true, clearRoute: true }); return; }
       if (event.target.closest('[data-gt-cancel]')) return stopGrouping();
       if (event.target.closest('[data-gt-add]')) return addStagedToGroup();
       if (!grouping.active || !event.target.closest('#ledger') || event.target.closest('form, input, a')) return;
@@ -4359,9 +4480,23 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     }, true);
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && grouping.active) { event.preventDefault(); stopGrouping(); }
-      if ((event.key === 'Enter' || event.key === ' ') && event.target.matches?.('[data-group-open]')) { event.preventDefault(); openGroupDialog(event.target.dataset.groupOpen); }
+      if ((event.key === 'Enter' || event.key === ' ') && event.target.matches?.('[data-group-open]')) { event.preventDefault(); openGroupsPage(event.target.dataset.groupOpen); }
       if (event.key === 'Enter' && event.target.matches?.('#group-tray .gt-name')) { event.preventDefault(); addStagedToGroup(); }
     });
+    document.addEventListener('submit', event => {
+      const form = event.target.closest('[data-group-new-form]');
+      if (!form) return;
+      event.preventDefault();
+      const input = form.elements.newgroup;
+      const name = input.value.trim().replace(/\s+/g, ' ');
+      if (!name) return input.focus();
+      if (store.groupList().some(group => group.name.toLowerCase() === name.toLowerCase())) return showToast('That group already exists.');
+      const created = newSharedKey('gr');
+      trackSave(store.saveGroup(created, { name: name.slice(0, 40), color: GROUP_COLOURS[store.groupList().length % GROUP_COLOURS.length] }));
+      groupPageState.id = created;
+      renderGroupsPage();
+      renderLedger();
+    }, true);
 
     // ---- The day pop-up: a day's settlements (top, 80%) and its hashtags (bottom, 20%) ----------------------
     // The day number is an orb in the ledger; clicking it opens this, for that one entry.
@@ -4788,20 +4923,20 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     // ---- Money pages: Lending, Borrowing, On hold, Savings -------------------------------------------------------------------
     // One full page per kind, laid out like the month's own panel: a single table per named section, with its subsections and entries joined
     // across months. Each row still belongs to its original month, and the table totals money out, money in, and the open balance together.
-    // Adding, editing, deleting, and renaming happen here; month menus offer the same linked add/repay/release flows without general CRUD.
+    // Adding, editing, deleting, renaming, and linked repayments happen here; month menus only navigate to this page.
     // Cleared boxes remain alongside open ones and carry a Cleared tag.
     const MONEY_PAGES = {
-      lent: { title: 'Lending', icon: 'arrow-up-right', none: 'Nothing lent yet. Right-click here to add a section.', name: 'Person or scheme' },
-      borrowed: { title: 'Borrowing', icon: 'arrow-down-left', none: 'Nothing borrowed yet. Right-click here to add a section.', name: 'Lender or loan' },
-      hold: { title: 'On hold', icon: 'lock', none: 'Nothing on hold yet. Right-click here to add a section.', name: 'What it is held for' },
-      savings: { title: 'Savings', icon: 'pig-money', none: 'No savings yet. Right-click here to add a section.', name: 'Pot or scheme' }
+      lent: { title: 'Lending', icon: 'arrow-up-right', none: 'Nothing lent yet. Right-click here to add a section.', name: 'Person or scheme', out: 'Lent out', in: 'Returned', baseDir: 'out' },
+      borrowed: { title: 'Borrowing', icon: 'arrow-down-left', none: 'Nothing borrowed yet. Right-click here to add a section.', name: 'Lender or loan', out: 'Repaid', in: 'Borrowed', baseDir: 'in' },
+      hold: { title: 'On hold', icon: 'lock', none: 'Nothing on hold yet. Right-click here to add a section.', name: 'What it is held for', out: 'On hold', in: 'Returned', baseDir: 'out' },
+      savings: { title: 'Savings', icon: 'pig-money', none: 'No savings yet. Right-click here to add a section.', name: 'Pot or scheme', out: 'Saved', in: 'Withdrawn', baseDir: 'out' }
     };
-    // The two directions an entry can have in each kind: the first is the original (lent, borrowed, held, saved), the second takes from it.
+    // The two directions an entry can have in each kind: the original, then what takes from it.
     const MP_WORDS = {
-      borrowed: { first: 'Borrowed', less: 'Paid back' }, lent: { first: 'Lent', less: 'Got back' },
-      hold: { first: 'Held', less: 'Got back' }, savings: { first: 'Saved', less: 'Withdrawn' }
+      borrowed: { first: 'Borrowed', less: 'Repaid' }, lent: { first: 'Lent out', less: 'Returned' },
+      hold: { first: 'On hold', less: 'Returned' }, savings: { first: 'Saved', less: 'Withdrawn' }
     };
-    const mpState = { kind: 'lent', open: false, form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '', menu: null };
+    const mpState = { kind: 'lent', open: false, form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', notesOpen: {}, adding: false, addingKind: '', renaming: '', renamingKind: '', menu: null, flowOpen: {}, subOpen: {} };
     const moneyPageEl = () => document.querySelector('#money-page');
     const moneyPageOpen = () => Boolean(mpState.open && moneyPageEl() && !moneyPageEl().hidden);
     // Which way the money moves for an entry of a role: 'out' leaves me, 'in' comes to me, '' neither (an explanation, such as a write-off).
@@ -4847,7 +4982,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         const out = box.rows.filter(row => row.dir === 'out').reduce((sum, row) => sum + row.amount, 0);
         const inn = box.rows.filter(row => row.dir === 'in').reduce((sum, row) => sum + row.amount, 0);
         const balance = box.rows.reduce((sum, row) => sum + row.delta, 0);
-        return { ...box, out, inn, balance, settled: box.rows.length > 0 && balance === 0 };
+        const closed = box.months.size > 0 && [...box.months.values()].every(section => section.closed);
+        return { ...box, out, inn, balance, closed, settled: box.rows.length > 0 && balance === 0 };
       }).sort((a, b) => String(b.latest).localeCompare(String(a.latest)) || a.name.localeCompare(b.name));
     }
     const moneyBoxByKey = (kind, key) => moneyBoxes(kind).find(box => box.key === key) || null;
@@ -4865,6 +5001,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         <div class="pp-add-row">
           <input name="date" type="date" aria-label="Date" title="Click to pick the date">
           <input name="description" maxlength="80" autocomplete="off" placeholder="Description${sub ? ` (in ${escapeHtml(sub)})` : ''}" aria-label="Description">
+          <input name="place" maxlength="60" autocomplete="off" placeholder="Comment" aria-label="Comment">
           <input name="amount" type="text" inputmode="text" autocomplete="off" placeholder="${escapeHtml(MP_HINT[kind])}" aria-label="Amount" title="${escapeHtml(MP_HINT[kind])}">
           <button type="submit" class="primary-button pp-add-go" aria-label="Add"><i class="ti ti-check" aria-hidden="true"></i></button>
           <button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button>
@@ -4882,56 +5019,103 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         <p class="settings-error" role="alert" hidden></p>
       </form>`;
     }
+    function moneyNoteFormHtml(item, kind, note = null) {
+      return `<form class="pp-note-form mp-note-form" data-mp-note="${escapeHtml(item.id)}" data-mp-kind="${kind}"${note ? ` data-mp-note-id="${escapeHtml(note.id)}"` : ''} novalidate>
+        <input name="date" type="date" value="${escapeHtml(note?.date || item.date)}" aria-label="Note date">
+        <input name="description" maxlength="80" autocomplete="off" placeholder="Note" value="${escapeHtml(note?.description || '')}" aria-label="Note">
+        <input name="place" maxlength="60" autocomplete="off" placeholder="Comment" value="${escapeHtml(note?.place || '')}" aria-label="Comment">
+        <input name="amount" type="text" inputmode="text" autocomplete="off" placeholder="${escapeHtml(MP_HINT[kind])}" value="${note ? escapeHtml((Number(note.amount) / 100).toFixed(2)) : ''}" aria-label="Amount">
+        <button type="submit" class="primary-button pp-add-go" aria-label="${note ? 'Save note' : 'Add note'}"><i class="ti ti-${note ? 'check' : 'plus'}" aria-hidden="true"></i></button>
+        ${note ? `<button type="button" class="icon-button pp-danger" data-mp-note-delete="${escapeHtml(note.id)}" aria-label="Delete note" title="Delete note"><i class="ti ti-trash" aria-hidden="true"></i></button>` : ''}
+        <button type="button" class="icon-button" data-mp-note-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button>
+        <p class="settings-error" role="alert" hidden></p>
+      </form>`;
+    }
     function moneyRowHtml(row, box, kind) {
       const { item, dir, amount } = row;
       const words = MP_WORDS[kind];
       const sign = Number(store.entryTotal(item.id)) < 0 ? -1 : 1;
-      const tag = row.role === CLOSE_TEXT[kind].role ? (sign > 0 ? words.first : words.less) : (kind === 'lent' ? 'Written off' : kind === 'hold' ? 'Kept' : 'Lost');
+      const tag = item.moneyBuffer ? 'Buffer' : row.role === CLOSE_TEXT[kind].role ? (sign > 0 ? words.first : words.less) : (kind === 'lent' ? 'Written off' : kind === 'hold' ? 'Kept' : 'Lost');
       const tone = dir === 'out' ? 'mp-out' : dir === 'in' ? 'mp-in' : '';
+      const notes = transactions.filter(note => note.parentId === item.id).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.id).localeCompare(String(a.id)));
+      const notesOpen = mpState.notesOpen[item.id] ?? mpState.noteForm === item.id;
+      const noteRows = notes.map(note => mpState.noteEditing === note.id
+        ? moneyNoteFormHtml(item, kind, note)
+        : `<div class="pp-note-row${isViewer ? '' : ' is-editable'}" data-mp-note-row="${escapeHtml(note.id)}" data-mp-parent="${escapeHtml(item.id)}" title="${isViewer ? '' : 'Double-click to edit'}"><time datetime="${escapeHtml(note.date)}">${escapeHtml(ppDay(note.date))}</time><span>${escapeHtml(note.description)}${note.place ? ` <em>${escapeHtml(note.place)}</em>` : ''}</span><b>${escapeHtml(exactMoney(Math.abs(Number(note.amount) || 0), box.property))}</b></div>`).join('');
+      const noteDetail = `<div class="pp-row-detail mp-row-detail" data-mp-note-detail="${escapeHtml(item.id)}">${noteRows}${mpState.noteForm === item.id ? moneyNoteFormHtml(item, kind) : ''}</div>`;
+      const notesPanel = notes.length || mpState.noteForm === item.id
+        ? `<div class="mp-notes-details" data-mp-notes="${escapeHtml(item.id)}"${notesOpen ? '' : ' hidden'}>${noteDetail}</div>`
+        : '';
       if (mpState.editing === item.id) {
         const last = new Date(Number(item.date.slice(0, 4)), Number(item.date.slice(5, 7)), 0).getDate();
         return `<form class="pp-row-form mp-row-form ${tone}" data-mp-edit="${escapeHtml(item.id)}" data-mp-kind="${kind}" novalidate>
           <input name="day" data-day-input type="text" pattern="[0-9]*" maxlength="2" min="1" max="${last}" inputmode="numeric" autocomplete="off" value="${Number(item.date.slice(8, 10))}" aria-label="Day">
           <input name="description" maxlength="80" autocomplete="off" value="${escapeHtml(item.description)}" aria-label="Description">
+          <input name="place" maxlength="60" autocomplete="off" value="${escapeHtml(item.place || '')}" placeholder="Comment" aria-label="Comment">
           <input name="amount" type="text" inputmode="text" autocomplete="off" value="${(sign * amount / 100).toFixed(2)}" aria-label="Amount" title="${escapeHtml(MP_HINT[kind])}">
           <button type="submit" class="primary-button pp-add-go" aria-label="Save"><i class="ti ti-check" aria-hidden="true"></i></button>
           <button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button>
           <button type="button" class="icon-button pp-danger" data-mp-delete="${escapeHtml(item.id)}" aria-label="Delete" title="Delete this entry"><i class="ti ti-trash" aria-hidden="true"></i></button>
           <p class="settings-error" role="alert" hidden></p></form>`;
       }
-      return `<div class="pp-row mp-row ${tone}${isViewer ? '' : ' is-editable'}" data-mp-row="${escapeHtml(item.id)}" data-mp-sub="${escapeHtml(item.category)}" data-mp-kind="${kind}" title="${isViewer ? '' : 'Double-click to change'}">
-        <time class="pp-date" datetime="${escapeHtml(item.date)}">${escapeHtml(ppDay(item.date))}</time>
-        <span class="pp-what"><b>${escapeHtml(item.description)}</b>${item.place ? `<em class="pp-comment">${escapeHtml(item.place)}</em>` : ''}<i class="pp-split">${escapeHtml(tag)}</i></span>
-        <span class="pp-due"><b>${escapeHtml(exactMoney(amount, box.property))}</b></span></div>`;
+      return `<div class="mp-entry">
+        <div class="pp-row mp-row ${tone}${isViewer ? '' : ' is-editable'}" data-mp-row="${escapeHtml(item.id)}" data-mp-sub="${escapeHtml(item.category)}" data-mp-kind="${kind}" title="${isViewer ? '' : 'Double-click to change'}">
+          <time class="pp-date" datetime="${escapeHtml(item.date)}">${escapeHtml(ppDay(item.date))}</time>
+          <span class="pp-what"><b>${escapeHtml(item.description)}</b>${notes.length ? `<button type="button" class="mp-note-toggle" data-mp-notes-toggle="${escapeHtml(item.id)}" aria-label="Toggle notes for ${escapeHtml(item.description)}" title="Show or hide notes"><i class="ti ti-notes" aria-hidden="true"></i></button>` : ''}${item.place ? `<em class="pp-comment">${escapeHtml(item.place)}</em>` : ''}<i class="pp-split">${escapeHtml(tag)}</i></span>
+          <span class="pp-due"><b>${escapeHtml(exactMoney(amount, box.property))}</b></span>
+        </div>${notesPanel}
+      </div>`;
     }
     function moneyBoxHtml(box, kind) {
       const money = minor => escapeHtml(exactMoney(minor, box.property));
       const direct = window.LedgerBlueprints.DIRECT_SUBSECTION;
       const newest = (a, b) => String(b.item.date).localeCompare(String(a.item.date)) || String(b.item.id).localeCompare(String(a.item.id));
-      // The section's own entries first with no heading, then each subsection with its balance, as the month draws them.
       const groups = [...box.subs.values()].sort((a, b) => (b.name === direct) - (a.name === direct));
-      const body = groups.map(sub => {
-        const rows = box.rows.filter(row => row.item.category === sub.name).sort(newest);
-        if (!rows.length && sub.name === direct) return '';
-        const heading = sub.name === direct ? '' : `<div class="pp-group" data-mp-sub="${escapeHtml(sub.name)}"><span>${escapeHtml(sub.name)}</span><b>${money(Math.abs(rows.reduce((sum, row) => sum + row.delta, 0)))}</b></div>`;
-        return heading + (mpState.form === box.key && mpState.formKind === kind && mpState.formSub === sub.name && sub.name !== direct ? moneyEntryFormHtml(box, kind, sub.name) : '') + rows.map(row => moneyRowHtml(row, box, kind)).join('');
+      const flowRows = direction => groups.map(sub => {
+        const rows = box.rows.filter(row => row.dir === direction && row.item.category === sub.name).sort(newest);
+        if (sub.name === direct) return rows.map(row => moneyRowHtml(row, box, kind)).join('');
+        const subKey = `${kind}|${box.key}|${direction}|${sub.name}`;
+        if (!rows.length) {
+          const baseDirection = moneyDir(1, kind, true);
+          return direction === baseDirection && sub.role === CLOSE_TEXT[kind].role
+            ? `<details class="mp-flow-sub" data-mp-subsection="${escapeHtml(subKey)}" data-mp-sub="${escapeHtml(sub.name)}"${mpState.subOpen[subKey] === false ? '' : ' open'}><summary class="mp-flow-subhead"><i class="ti ti-chevron-right ledger-type-caret" aria-hidden="true"></i><strong>${escapeHtml(sub.name)}</strong><b>${money(0)}</b></summary><div class="mp-flow-sub-rows"></div></details>`
+            : '';
+        }
+        const total = rows.reduce((sum, row) => sum + row.amount, 0);
+        return `<details class="mp-flow-sub" data-mp-subsection="${escapeHtml(subKey)}" data-mp-sub="${escapeHtml(sub.name)}"${mpState.subOpen[subKey] === false ? '' : ' open'}><summary class="mp-flow-subhead"><i class="ti ti-chevron-right ledger-type-caret" aria-hidden="true"></i><strong>${escapeHtml(sub.name)}</strong><b>${money(total)}</b></summary><div class="mp-flow-sub-rows">${rows.map(row => moneyRowHtml(row, box, kind)).join('')}</div></details>`;
       }).join('');
+      const page = MONEY_PAGES[kind];
+      const lane = (direction, label, total) => {
+        const flowKey = `${kind}|${box.key}|${direction}`;
+        const isOpen = mpState.flowOpen[flowKey] !== false;
+        return `<details class="mp-flow-lane mp-${direction}" data-mp-flow="${escapeHtml(flowKey)}"${isOpen ? ' open' : ''}>
+          <summary><i class="ti ti-chevron-right ledger-type-caret" aria-hidden="true"></i><strong>${escapeHtml(label)}</strong><span class="mp-flow-total">${money(total)}</span></summary>
+          <div class="mp-flow-rows">${flowRows(direction) || '<p class="mp-flow-empty">No entries</p>'}</div>
+        </details>`;
+      };
+      const adjustments = box.rows.filter(row => !row.dir).sort(newest);
+      const baseDirection = page.baseDir;
+      const returnDirection = baseDirection === 'out' ? 'in' : 'out';
+      const directions = [baseDirection, returnDirection];
+      const body = box.rows.length
+        ? `<div class="mp-flow-pair">${directions.map(direction => lane(direction, page[direction], direction === 'out' ? box.out : box.inn)).join('')}</div>${adjustments.length ? `<section class="mp-adjustments"><h4>Other adjustments</h4>${adjustments.map(row => moneyRowHtml(row, box, kind)).join('')}</section>` : ''}`
+        : '<p class="pp-none">No entries yet.</p>';
       const open = mpState.form === box.key && mpState.formKind === kind;
       const renaming = mpState.renaming === box.key && mpState.renamingKind === kind;
       const subFormOpen = mpState.subFor === box.key && mpState.subKind === kind;
       return `<section class="ledger-panel ${regions[box.property]?.color || ''} pp-box mp-box${box.settled ? ' is-settled' : ''}" data-mp-key="${escapeHtml(box.key)}" data-mp-kind="${kind}">
         <header class="ledger-panel-head">
           ${renaming ? `<form class="pp-rename" data-mp-rename="${escapeHtml(box.key)}" data-mp-kind="${kind}" novalidate><input name="name" maxlength="40" autocomplete="off" value="${escapeHtml(box.name)}" aria-label="New name"><button type="submit" class="primary-button pp-add-go" aria-label="Save the name"><i class="ti ti-check" aria-hidden="true"></i></button><button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button></form>`
-            : `<h3>${escapeHtml(box.name)} <small>${escapeHtml(regions[box.property]?.code || box.property)}</small>${box.settled ? '<span class="mp-cleared-tag">Cleared</span>' : ''}${isViewer ? '' : `<button type="button" class="pp-name-pen" data-mp-rename-open="${escapeHtml(box.key)}" aria-label="Rename ${escapeHtml(box.name)}" title="Rename (in every month)"><i class="ti ti-pencil" aria-hidden="true"></i></button>`}</h3>`}
+            : `<h3>${escapeHtml(box.name)} <small>${escapeHtml(regions[box.property]?.code || box.property)}</small>${box.closed ? '<span class="mp-cleared-tag">Closed</span>' : box.settled ? '<span class="mp-cleared-tag">Cleared</span>' : ''}${isViewer ? '' : `<button type="button" class="quiet-button mp-card-state" data-mp-card-state="${escapeHtml(box.key)}" data-mp-kind="${kind}" data-mp-closed="${box.closed ? 'true' : 'false'}" aria-label="${box.closed ? 'Reopen' : 'Close'} ${escapeHtml(box.name)}" title="${box.closed ? 'Reopen this card' : 'Close this card'}"><i class="ti ti-${box.closed ? 'lock-open' : 'lock'}" aria-hidden="true"></i>${box.closed ? 'Reopen' : 'Close'}</button><button type="button" class="pp-name-pen" data-mp-rename-open="${escapeHtml(box.key)}" aria-label="Rename ${escapeHtml(box.name)}" title="Rename (in every month)"><i class="ti ti-pencil" aria-hidden="true"></i></button><button type="button" class="mp-card-delete" data-mp-delete-card="${escapeHtml(box.key)}" data-mp-kind="${kind}" aria-label="Delete ${escapeHtml(box.name)} card" title="Delete this card and its entries"><i class="ti ti-trash" aria-hidden="true"></i></button>`}</h3>`}
           <div class="ledger-totals pp-totals">
-            <span class="mp-out" title="Money that went out">${money(box.out)}</span>
-            <span class="mp-in group-start" title="Money that came in">${money(box.inn)}</span>
+            <span class="mp-out" title="${escapeHtml(page.out)}">${money(box.out)}</span>
+            <span class="mp-in group-start" title="${escapeHtml(page.in)}">${money(box.inn)}</span>
           </div>
           <span class="pp-bal balance" title="${box.settled ? 'Settled: nothing is open' : 'Still open'}">${box.settled ? '0' : money(box.balance)}</span>
         </header>
-        ${open && !mpState.formSub ? moneyEntryFormHtml(box, kind) : ''}
+        ${open ? moneyEntryFormHtml(box, kind, mpState.formSub) : ''}
         ${subFormOpen ? moneySubFormHtml(box, kind) : ''}
-        <div class="pp-list">${body || '<p class="pp-none">No entries yet.</p>'}</div>
+        <div class="pp-list">${body}</div>
       </section>`;
     }
     function moneyNewPaneHtml(kind, allKinds = false) {
@@ -4942,7 +5126,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         <form class="pp-add mp-new" data-mp-new novalidate>
           <div class="pp-add-row">
             ${kindSelect}
-            <select name="currency" aria-label="Currency">${options}</select>
+            <select name="currency" aria-label="Currency" required><option value="" disabled selected>Choose currency</option>${options}</select>
             <input name="name" maxlength="40" autocomplete="off" placeholder="${escapeHtml(MONEY_PAGES[kind].name)}" aria-label="Name">
             <input name="date" type="date" aria-label="Month it starts in" title="Click to pick the date">
             <button type="submit" class="primary-button pp-add-go" aria-label="Add"><i class="ti ti-check" aria-hidden="true"></i></button>
@@ -4957,9 +5141,20 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const kinds = allKinds ? Object.keys(MONEY_PAGES) : [kind];
       const groups = kinds.map(item => ({ kind: item, boxes: moneyBoxes(item) }));
       const boxes = groups.flatMap(group => group.boxes.map(box => ({ ...box, moneyKind: group.kind })));
+      const boxesEl = document.querySelector('#mp-boxes');
+      boxesEl.querySelectorAll('[data-mp-flow]').forEach(flow => { mpState.flowOpen[flow.dataset.mpFlow] = flow.open; });
+      boxesEl.querySelectorAll('[data-mp-subsection]').forEach(sub => { mpState.subOpen[sub.dataset.mpSubsection] = sub.open; });
+      boxesEl.querySelectorAll('[data-mp-notes]').forEach(notes => {
+        if (!Object.hasOwn(mpState.notesOpen, notes.dataset.mpNotes)) mpState.notesOpen[notes.dataset.mpNotes] = !notes.hidden;
+      });
       document.querySelectorAll('.mp-kinds [data-mp-kind]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mpKind === kind)));
       document.querySelector('#mp-new').innerHTML = !isViewer && mpState.adding ? moneyNewPaneHtml(mpState.addingKind || (allKinds ? 'lent' : kind), allKinds) : '';
-      document.querySelector('#mp-boxes').innerHTML = groups.map(group => group.boxes.map(box => moneyBoxHtml(box, group.kind)).join('')).join('');
+      const addCard = document.querySelector('[data-mp-add-card]');
+      if (addCard) {
+        addCard.hidden = isViewer;
+        addCard.setAttribute('aria-expanded', String(Boolean(mpState.adding)));
+      }
+      boxesEl.innerHTML = groups.map(group => group.boxes.map(box => moneyBoxHtml(box, group.kind)).join('')).join('');
       document.querySelector('#mp-empty').hidden = boxes.length > 0;
       document.querySelector('#mp-empty').textContent = allKinds ? 'No money sections yet.' : MONEY_PAGES[kind].none;
       return boxes;
@@ -4990,11 +5185,13 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     async function moneyCreateSection({ property, name, date, kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
       if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
+      if (!Object.hasOwn(regions, property)) return { error: 'Choose a currency.' };
       const clean = ExpenseStore.safeKey(String(name || '').trim().replace(/\s+/g, ' '));
       if (!clean) return { error: 'Type a name first.' };
       const month = await moneyMonthFor(date);
       if (month.error) return month;
       const sections = store.ownSections(month.year, month.monthIndex, property);
+      if (moneyBoxByKey(kind, `${property}|${clean}`)?.closed) return { error: `“${clean}” is closed. Reopen it before adding entries.` };
       const already = sections.some(item => item.type === 'net' && item.name === clean && ExpenseStore.sectionKind(item) === kind);
       const made = moneySectionIn(sections, kind, clean);
       if (made.error) return made;
@@ -5003,13 +5200,14 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     }
     // Adds an entry to a box: in the month its date falls in, in the section of the same name there (made if need be), in a subsection of its
     // own if one is named. `amount` is signed, in minor units: plus adds to the section (lent, borrowed, held, saved), minus takes from it.
-    async function moneyAddEntry({ key, date, description, amount, choice = '', typed = '', kind = mpState.kind }) {
+    async function moneyAddEntry({ key, date, description, place = '', amount, choice = '', typed = '', kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
       if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
       const cash = CLOSE_TEXT[kind].role;
       const at = key.indexOf('|');
       const property = key.slice(0, at);
       const name = key.slice(at + 1);
+      if (moneyBoxByKey(kind, key)?.closed) return { error: `“${name}” is closed. Reopen it before adding entries.` };
       if (!date) return { error: 'Pick the date.' };
       if (!description) return { error: 'Enter a description.' };
       if (!Number.isFinite(amount) || amount === 0) return { error: 'Enter the amount (with a − when it takes from the balance).' };
@@ -5025,7 +5223,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       if (section.subsections.includes(category) && ExpenseStore.subsectionRole(section, category) !== cash) return { error: `“${category}” counts differently in ${name}. Pick another subsection.` };
       if (!section.subsections.includes(category)) section.subsections.push(category);
       (section.roles ||= {})[category] = cash;
-      const entry = { id: newRowId(), property, date, section: name, category, description, place: '', amount, type: 'net', moneyRole: cash };
+      const entry = { id: newRowId(), property, date, section: name, category, description, place: String(place || '').trim(), amount, type: 'net', moneyRole: cash };
       transactions.push(entry);
       if (kind === 'hold' && amount < 0) syncHoldIncome(entry);
       trackSave(store.saveMonthSections(month.year, month.monthIndex, property, sections));
@@ -5040,6 +5238,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       if (!clean || clean === window.LedgerBlueprints.DIRECT_SUBSECTION) return { error: 'Type a name first.' };
       const box = moneyBoxByKey(kind, key);
       if (!box) return { error: 'That section could not be found.' };
+      if (box.closed) return { error: `“${box.name}” is closed. Reopen it before adding a subsection.` };
       if (box.subs.has(clean)) return { error: `“${clean}” is already in ${box.name}.` };
       const latest = [...box.months.keys()].sort().pop();
       const [year, monthIndex] = yearMonthOf(latest);
@@ -5051,7 +5250,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       trackSave(store.saveMonthSections(year, monthIndex, box.property, sections));
       return { message: `Added the subsection “${clean}” to ${box.name}.` };
     }
-    function moneyEdit({ id, day, description, amount, kind = mpState.kind }) {
+    function moneyEdit({ id, day, description, place = '', amount, kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
       const item = transactions.find(row => row.id === id && !row.parentId);
       if (!item) return { error: 'That entry could not be found.' };
@@ -5059,13 +5258,46 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       if (!Number.isFinite(amount) || amount === 0) return { error: 'Enter the amount (with a − when it takes from the balance).' };
       const date = dateFromForm({ day: { value: String(day) } }, item.date.slice(0, 7));
       if (!date) return { error: 'Enter a day within the month (0 for no date).' };
+      if (transactions.some(row => row.parentId === item.id) && amount !== Number(store.entryTotal(item.id))) return { error: 'This entry amount is made from its notes. Edit the notes instead.' };
       // An explanation (written off, kept) has no direction: it stays above zero.
       const cash = item.moneyRole ? item.moneyRole === CLOSE_TEXT[kind].role : true;
-      Object.assign(item, { date, description, amount: cash ? amount : Math.abs(amount) });
+      Object.assign(item, { date, description, place: String(place || '').trim(), amount: cash ? amount : Math.abs(amount) });
       delete item.formula;
       if (kind === 'hold') syncHoldIncome(item);
       saveTransactions();
       return { message: `Updated “${description}”.` };
+    }
+    function moneySaveNote({ parentId, noteId = '', date, description, place = '', amount, kind = mpState.kind }) {
+      if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
+      const parent = transactions.find(item => item.id === parentId && !item.parentId);
+      if (!parent || parent.type !== 'net') return { error: 'That Money entry could not be found.' };
+      const box = moneyBoxByKey(kind, `${parent.property}|${parent.section}`);
+      if (!box || !box.rows.some(row => row.item.id === parent.id)) return { error: 'That Money entry could not be found.' };
+      if (box.closed) return { error: `“${box.name}” is closed. Reopen it before changing notes.` };
+      if (!realDateText(date) || date.slice(0, 7) !== parent.date.slice(0, 7)) return { error: 'Choose a note date in the same month as its entry.' };
+      const clean = String(description || '').trim();
+      if (!clean) return { error: 'Enter the note description.' };
+      if (!Number.isFinite(amount)) return { error: 'Enter a valid note amount.' };
+      const note = noteId ? transactions.find(item => item.id === noteId && item.parentId === parent.id) : null;
+      if (noteId && !note) return { error: 'That note could not be found.' };
+      if (note) {
+        Object.assign(note, { date, description: clean, amount, place: String(place || '').trim() });
+        delete note.formula;
+      } else {
+        transactions.push({
+          id: newRowId(), parentId: parent.id, property: parent.property, type: parent.type, category: parent.category,
+          section: parent.section, description: clean, date, amount, place: String(place || '').trim()
+        });
+      }
+      saveTransactions();
+      mpState.noteForm = '';
+      mpState.noteEditing = '';
+      mpState.notesOpen[parent.id] = true;
+      renderMoneyPage();
+      renderLedger();
+      showToast(note ? 'Note updated.' : 'Note added. The entry amount now reflects its notes.');
+      return { message: note ? 'Note updated.' : 'Note added.' };
     }
     // Renames a box in every month it has a section in (and the entries in them), unless the new name is already taken in one of those months.
     async function moneyRename({ key, to, kind = mpState.kind }) {
@@ -5095,6 +5327,86 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       saveTransactions();
       return { message: `Renamed “${from}” to “${clean}”.`, key: `${property}|${clean}` };
     }
+    function moneySetCardClosed({ key, kind = mpState.kind, closed }) {
+      if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      if (!MONEY_PAGES[kind] || typeof closed !== 'boolean') return { error: 'Choose a money type and a valid card state.' };
+      const box = moneyBoxByKey(kind, key);
+      if (!box) return { error: 'That Money card could not be found.' };
+      if (box.closed === closed) return { message: `“${box.name}” is already ${closed ? 'closed' : 'open'}.` };
+      if (closed && box.balance !== 0 && !window.confirm(`“${box.name}” still has ${formatMoney(Math.abs(box.balance), box.property)} outstanding.\n\nClose the card anyway? Its balance and entries will stay; you can reopen it later.`)) {
+        return { cancelled: true };
+      }
+      box.months.forEach((section, mKey) => {
+        if (closed) {
+          section.closed = true;
+          section.closedOn ||= mpToday();
+          delete section.autoClosed;
+          delete section.moneyReopened;
+        } else {
+          delete section.closed;
+          delete section.closedOn;
+          delete section.autoClosed;
+          if (['hold', 'lent', 'borrowed'].includes(kind)) section.moneyReopened = true;
+        }
+        const [year, monthIndex] = yearMonthOf(mKey);
+        trackSave(store.saveMonthSections(year, monthIndex, box.property, store.ownSections(year, monthIndex, box.property)));
+      });
+      renderMoneyPage();
+      renderLedger();
+      showToast(closed ? `Closed “${box.name}”.` : `Reopened “${box.name}”.`);
+      return { message: `${closed ? 'Closed' : 'Reopened'} “${box.name}”.` };
+    }
+    function moneyDeleteCard({ key, kind = mpState.kind }) {
+      if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
+      const at = key.indexOf('|');
+      const property = key.slice(0, at);
+      const name = key.slice(at + 1);
+      const parts = [];
+      store.yearIds().forEach(year => {
+        for (let monthIndex = 0; monthIndex < 12; monthIndex++) {
+          const sections = store.ownSections(year, monthIndex, property);
+          const section = sections.find(item => item.type === 'net' && item.name === name && ExpenseStore.sectionKind(item) === kind);
+          if (section) parts.push({ year: Number(year), monthIndex, section, sections });
+        }
+      });
+      if (!parts.length) return { error: 'That Money card could not be found.' };
+      const locations = new Set(parts.map(part => `${keyOf(part.year, part.monthIndex)}|${name}`));
+      const cardRows = transactions.filter(item => !item.parentId && item.property === property && item.type === 'net'
+        && locations.has(`${item.date.slice(0, 7)}|${item.section}`));
+      const moneyIds = new Set(cardRows.map(item => item.moneyId).filter(Boolean));
+      const cardRowIds = new Set(cardRows.map(item => item.id));
+      const doomed = transactions.filter(item => cardRowIds.has(item.id)
+        || (item.property === property && item.moneyId && moneyIds.has(item.moneyId))
+        || (item.parentId && cardRowIds.has(item.parentId)));
+      const linkedCount = doomed.filter(item => item.moneyRef).length;
+      const linkedTotal = doomed.filter(item => item.moneyRef).reduce((sum, item) => sum + Math.abs(Number(store.entryTotal(item.id)) || 0), 0);
+      const message = `Delete the ${MONEY_PAGES[kind].title.toLowerCase()} card “${name}” and its ${cardRows.length} entries across all months?${linkedCount ? ` This also removes ${linkedCount} linked return or repayment entries (${formatMoney(linkedTotal, property)}).` : ''} The card and entries will be kept in the Dustbin.`;
+      if (!window.confirm(message)) return { cancelled: true };
+      const months = [...new Set(parts.map(part => keyOf(part.year, part.monthIndex)))];
+      trackSave(store.addTrash({
+        kind: 'money-card', label: name, detail: `${MONEY_PAGES[kind].title} · ${property.toUpperCase()} · ${months.length} months`,
+        property, moneyKind: kind,
+        moneyCardSections: parts.map(({ year, monthIndex, section }) => ({
+          mKey: keyOf(year, monthIndex), sectionData: JSON.parse(JSON.stringify(section))
+        })),
+        items: doomed.map(item => JSON.parse(JSON.stringify(item)))
+      }));
+      parts.forEach(({ year, monthIndex, section, sections }) => {
+        const index = sections.indexOf(section);
+        if (index >= 0) sections.splice(index, 1);
+        trackSave(store.saveMonthSections(year, monthIndex, property, sections));
+      });
+      for (let index = transactions.length - 1; index >= 0; index--) {
+        if (doomed.includes(transactions[index])) transactions.splice(index, 1);
+      }
+      saveTransactions();
+      updateTrashBadge();
+      renderMoneyPage();
+      renderLedger();
+      showToast(`Deleted the ${MONEY_PAGES[kind].title.toLowerCase()} card “${name}”. It is in the Dustbin if you need it back.`);
+      return { message: `Deleted “${name}”.` };
+    }
     // Which page and box an entry of the month belongs to, so a click on its tag opens the right page at it.
     function moneyPageTarget(entryId) {
       const entry = transactions.find(row => row.id === entryId && !row.parentId);
@@ -5109,7 +5421,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       if (kind !== 'all' && !MONEY_PAGES[kind]) return;
       try { await store.ensureAllYears(); } catch (error) { return showToast('Could not load every year yet. Try again.'); }
       if (typeof closePeoplePage === 'function' && peoplePageOpen()) closePeoplePage({ fromHistory: true });
-      if (mpState.kind !== kind) Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
+      if (groupsPageOpen()) closeGroupsPage({ fromHistory: true });
+      if (mpState.kind !== kind) Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
       Object.assign(mpState, { kind, open: true });
       if (add && kind !== 'all' && focus) Object.assign(mpState, {
         form: focus,
@@ -5131,7 +5444,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       if (!moneyPageOpen()) return;
       mpState.open = false;
       moneyPageEl().hidden = true;
-      Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
+      Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
       document.querySelector('#ledger').hidden = false;
       markTopBar();
       if (!fromHistory && /^#money/.test(location.hash)) history.back();
@@ -5147,18 +5460,102 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       // Signed, in minor units: what was typed with its − or +.
       const parseAmount = text => { const parsed = ExpenseStore.readAmount(text); return parsed.error || parsed.empty ? NaN : Math.round(parsed.value * 100); };
       const shout = (form, message) => { const error = form.querySelector('.settings-error'); if (error) { error.textContent = message; error.hidden = false; } };
-      const done = async message => { Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); renderMoneyPage(); renderLedger(); showToast(message); };
+      const done = async message => { Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); renderMoneyPage(); renderLedger(); showToast(message); };
       page.addEventListener('click', async event => {
         // A date field opens its calendar wherever it is clicked, not only on its little icon.
         const dateField = event.target.closest('input[type="date"]');
         if (dateField) { try { dateField.showPicker?.(); } catch (error) { /* The browser picks its own way. */ } return; }
+        if (event.target.closest('[data-mp-add-card]')) {
+          if (isViewer) return viewOnly();
+          Object.assign(mpState, { adding: !mpState.adding, addingKind: mpState.kind === 'all' ? 'lent' : mpState.kind });
+          renderMoneyPage();
+          return page.querySelector('.mp-new [name="name"]')?.focus();
+        }
+        const deleteCard = event.target.closest('[data-mp-delete-card]');
+        if (deleteCard) {
+          moneyDeleteCard({ key: deleteCard.dataset.mpDeleteCard, kind: deleteCard.dataset.mpKind || mpState.kind });
+          return;
+        }
+        const cardState = event.target.closest('[data-mp-card-state]');
+        if (cardState) {
+          moneySetCardClosed({
+            key: cardState.dataset.mpCardState,
+            kind: cardState.dataset.mpKind || mpState.kind,
+            closed: cardState.dataset.mpClosed !== 'true'
+          });
+          return;
+        }
+        const toggleNotes = (id, element) => {
+          const panel = element.closest?.('.mp-entry')?.querySelector('[data-mp-notes]');
+          if (!panel) return;
+          const open = !panel.hidden;
+          mpState.notesOpen[id] = !open;
+          panel.hidden = open;
+          closeMenu();
+        };
+        const notesButton = event.target.closest('[data-mp-notes-toggle]');
+        if (notesButton) {
+          toggleNotes(notesButton.dataset.mpNotesToggle, notesButton);
+          return;
+        }
+        const entryRow = event.target.closest('[data-mp-row]');
+        if (entryRow?.parentElement?.querySelector('[data-mp-notes-toggle]') && !event.target.closest('button, input, form')) {
+          toggleNotes(entryRow.dataset.mpRow, entryRow);
+          return;
+        }
+        const noteDelete = event.target.closest('[data-mp-note-delete]');
+        if (noteDelete) {
+          const note = transactions.find(item => item.id === noteDelete.dataset.mpNoteDelete);
+          if (!note) return;
+          deleteRow({ deleteRow: 'note', entryId: note.id });
+          if (!transactions.some(item => item.id === note.id)) {
+            mpState.noteForm = '';
+            mpState.noteEditing = '';
+            renderMoneyPage();
+            renderLedger();
+          }
+          return;
+        }
         const act = event.target.closest('[data-mp-act]');
         closeMenu();
         if (act) {
           const { mpAct, key, sub, id, kind: actionKind } = { mpAct: act.dataset.mpAct, key: act.dataset.key, sub: act.dataset.sub, id: act.dataset.id, kind: act.dataset.kind || mpState.kind };
+          if (mpAct === 'note-add') {
+            mpState.noteForm = id;
+            mpState.noteEditing = '';
+            mpState.notesOpen[id] = true;
+            renderMoneyPage();
+            return page.querySelector('.mp-note-form [name="description"]')?.focus();
+          }
+          if (mpAct === 'note-edit') {
+            const note = transactions.find(row => row.id === id && row.parentId);
+            if (!note) return showToast('That note could not be found.');
+            mpState.noteForm = note.parentId;
+            mpState.noteEditing = note.id;
+            mpState.notesOpen[note.parentId] = true;
+            renderMoneyPage();
+            return page.querySelector('.mp-note-form [name="description"]')?.focus();
+          }
+          if (mpAct === 'note-delete') {
+            const note = transactions.find(row => row.id === id && row.parentId);
+            if (!note) return;
+            deleteRow({ deleteRow: 'note', entryId: note.id });
+            if (!transactions.some(row => row.id === note.id)) { mpState.noteForm = ''; mpState.noteEditing = ''; renderMoneyPage(); renderLedger(); }
+            return;
+          }
           if (mpAct === 'entry') { Object.assign(mpState, { form: key, formSub: sub, formKind: actionKind, subFor: '', editing: '' }); renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
           if (mpAct === 'sub') { Object.assign(mpState, { subFor: key, subKind: actionKind, form: null, formSub: '', editing: '' }); renderMoneyPage(); return page.querySelector('[data-mp-newsub] [name="name"]')?.focus(); }
           if (mpAct === 'section') { Object.assign(mpState, { adding: true, addingKind: actionKind, form: null, formSub: '', subFor: '' }); renderMoneyPage(); return page.querySelector('.mp-new [name="name"]')?.focus(); }
+          if (mpAct === 'less' || mpAct === 'more') {
+            const at = key.indexOf('|');
+            const property = key.slice(0, at);
+            const section = key.slice(at + 1);
+            const category = id ? transactions.find(row => row.id === id)?.category : sub;
+            const selection = { section, ...(category ? { category } : {}), ...(id ? { entryId: id } : {}) };
+            const where = { section, ...(category ? { category } : {}), perSource: true };
+            const month = keyOf(currentMonth.getFullYear(), currentMonth.getMonth());
+            return openMoneyPicker(month, property, { kind: actionKind, how: mpAct, where, selection, global: true });
+          }
           if (mpAct === 'edit') { Object.assign(mpState, { editing: id, editingKind: actionKind, form: null, subFor: '' }); renderMoneyPage(); return page.querySelector('.mp-row-form [name="description"]')?.focus(); }
           if (mpAct === 'delete') {
             const item = transactions.find(row => row.id === id);
@@ -5174,7 +5571,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         if (open) { mpState.form = mpState.form === open.dataset.mpForm && !mpState.formSub ? null : open.dataset.mpForm; mpState.formKind = open.dataset.mpKind || mpState.kind; mpState.formSub = ''; mpState.subFor = ''; renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
         const rename = event.target.closest('[data-mp-rename-open]');
         if (rename) { mpState.renaming = rename.dataset.mpRenameOpen; mpState.renamingKind = rename.closest?.('.mp-box')?.dataset.mpKind || mpState.kind; renderMoneyPage(); const field = page.querySelector('.pp-rename [name="name"]'); field?.focus(); return field?.select?.(); }
-        if (event.target.closest('[data-mp-cancel]')) { Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); return renderMoneyPage(); }
+        if (event.target.closest('[data-mp-note-cancel]')) { mpState.noteForm = ''; mpState.noteEditing = ''; return renderMoneyPage(); }
+        if (event.target.closest('[data-mp-cancel]')) { Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); return renderMoneyPage(); }
         const cancelWhere = event.target.closest('[data-where-cancel]');
         if (cancelWhere) { const form = cancelWhere.closest('form'); form.elements.newName.value = ''; form.elements.where.selectedIndex = 0; ppWhereChanged(form); return form.elements.where.focus(); }
         const del = event.target.closest('[data-mp-delete]');
@@ -5185,7 +5583,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           if (!transactions.some(row => row.id === item.id)) { mpState.editing = ''; renderMoneyPage(); renderLedger(); }
         }
       });
-      // Right-click, as in the month: add an entry (into the subsection pressed, if one), a subsection or a section; change or delete an entry.
+      // Right-click adds in the selected hierarchy, links repayments or returns, and changes or deletes entries.
       const menu = () => document.querySelector('#mp-menu');
       const closeMenu = () => { const el = menu(); if (el) { el.hidden = true; el.innerHTML = ''; } };
       page.addEventListener('contextmenu', event => {
@@ -5196,17 +5594,43 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         event.preventDefault();
         const subEl = event.target.closest('[data-mp-sub]');
         const rowEl = event.target.closest('.mp-row');
+        const noteEl = event.target.closest('[data-mp-note-row]');
         const key = boxEl?.dataset.mpKey || '';
         const sub = subEl && subEl.dataset.mpSub !== window.LedgerBlueprints.DIRECT_SUBSECTION ? subEl.dataset.mpSub : '';
         const kind = boxEl?.dataset.mpKind || (mpState.kind === 'all' ? 'lent' : mpState.kind);
+        const category = rowEl?.dataset.mpSub || sub;
+        const noteParentId = noteEl?.dataset.mpParent || rowEl?.dataset.mpRow || '';
+        const box = boxEl && moneyBoxByKey(kind, key);
+        const cutoff = `${keyOf(currentMonth.getFullYear(), currentMonth.getMonth())}-31`;
+        const eligible = (box?.rows || []).filter(row => row.role === MONEY_SOURCE_ROLES[kind]?.source
+          && row.amount > 0 && !row.item.moneyRef && row.item.date <= cutoff
+          && (!category || row.item.category === category)
+          && (!rowEl || row.item.id === rowEl.dataset.mpRow));
+        const canRepay = eligible.some(row => {
+          const section = box.months.get(row.item.date.slice(0, 7));
+          const balance = row.item.moneyId
+            ? moneyBalance(row.item.moneyId, row.item.property, kind, cutoff)
+            : unlinkedMoneyBalance(row.item, kind, section, cutoff);
+          return balance > 0;
+        });
+        const canAddMore = ['lent', 'borrowed'].includes(kind) && eligible.length > 0;
         const item = (act, icon, label, extra = '') => `<button type="button" role="menuitem" data-mp-act="${act}" data-key="${escapeHtml(key)}" data-sub="${escapeHtml(sub)}" data-kind="${kind}"${extra}><i class="ti ti-${icon}" aria-hidden="true"></i><span>${escapeHtml(label)}</span></button>`;
         const el = menu();
-        el.innerHTML = boxEl ? [
-          item('entry', 'plus', sub ? `Add entry to ${sub}` : 'Add entry'),
-          item('sub', 'folder-plus', 'Add subsection'),
-          item('section', 'layout-list', 'Add section'),
-          ...(rowEl ? [item('edit', 'pencil', 'Change this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`), item('delete', 'trash', 'Delete this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`)] : [])
-        ].join('') : item('section', 'layout-list', 'Add section');
+        el.innerHTML = noteEl
+          ? [
+            item('note-add', 'plus', 'Add note', ` data-id="${escapeHtml(noteParentId)}"`),
+            item('note-edit', 'pencil', 'Change this note', ` data-id="${escapeHtml(noteEl.dataset.mpNoteRow)}"`),
+            item('note-delete', 'trash', 'Delete this note', ` data-id="${escapeHtml(noteEl.dataset.mpNoteRow)}"`)
+          ].join('')
+          : boxEl ? [
+            item('entry', 'plus', sub ? `Add entry to ${sub}` : 'Add entry'),
+            item('sub', 'folder-plus', 'Add subsection'),
+            item('section', 'layout-list', 'Add section'),
+            ...(rowEl ? [item('note-add', 'notes', 'Add note', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`)] : []),
+            ...(canRepay ? [item('less', 'cash', LINK_WORDS[kind].less, rowEl ? ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"` : '')] : []),
+            ...(canAddMore ? [item('more', 'plus', LINK_WORDS[kind].more, rowEl ? ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"` : '')] : []),
+            ...(rowEl ? [item('edit', 'pencil', 'Change this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`), item('delete', 'trash', 'Delete this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`)] : [])
+          ].join('') : item('section', 'layout-list', 'Add section');
         el.style.left = `${Math.max(8, Math.min(event.clientX || 0, (window.innerWidth || 1200) - 230))}px`;
         el.style.top = `${Math.max(8, Math.min(event.clientY || 0, (window.innerHeight || 800) - 240))}px`;
         el.hidden = false;
@@ -5223,6 +5647,15 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         fields[at + 1].focus();
       });
       page.addEventListener('dblclick', event => {
+        const note = event.target.closest('[data-mp-note-row]');
+        if (note && !isViewer && !event.target.closest('button, input, form')) {
+          mpState.noteForm = note.dataset.mpParent;
+          mpState.noteEditing = note.dataset.mpNoteRow;
+          mpState.notesOpen[note.dataset.mpParent] = true;
+          renderMoneyPage();
+          page.querySelector('.mp-note-form [name="description"]')?.focus();
+          return;
+        }
         const row = event.target.closest('.mp-row.is-editable');
         if (!row || event.target.closest('button, input')) return;
         mpState.editing = row.dataset.mpRow;
@@ -5234,8 +5667,15 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         event.preventDefault();
         const form = event.target;
         const fields = form.elements;
+        if (form.matches('[data-mp-note]')) {
+          const outcome = moneySaveNote({
+            parentId: form.dataset.mpNote, noteId: form.dataset.mpNoteId || '', kind: form.dataset.mpKind || mpState.kind,
+            date: fields.date.value, description: fields.description.value, place: fields.place.value, amount: parseAmount(fields.amount.value)
+          });
+          return outcome.error ? shout(form, outcome.error) : undefined;
+        }
         if (form.matches('[data-mp-add]')) {
-          const outcome = await moneyAddEntry({ key: form.dataset.mpAdd, date: fields.date.value, description: fields.description.value.trim(), amount: parseAmount(fields.amount.value), choice: form.dataset.mpSub || '', kind: form.dataset.mpKind || mpState.kind });
+          const outcome = await moneyAddEntry({ key: form.dataset.mpAdd, date: fields.date.value, description: fields.description.value.trim(), place: fields.place?.value || '', amount: parseAmount(fields.amount.value), choice: form.dataset.mpSub || '', kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
         if (form.matches('[data-mp-newsub]')) {
@@ -5252,7 +5692,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           return renderMoneyPage();
         }
         if (form.matches('[data-mp-edit]')) {
-          const outcome = moneyEdit({ id: form.dataset.mpEdit, day: fields.day.value, description: fields.description.value.trim(), amount: parseAmount(fields.amount.value), kind: form.dataset.mpKind || mpState.kind });
+          const outcome = moneyEdit({ id: form.dataset.mpEdit, day: fields.day.value, description: fields.description.value.trim(), place: fields.place?.value || '', amount: parseAmount(fields.amount.value), kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
         if (form.matches('[data-mp-rename]')) {
@@ -5266,6 +5706,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         if (menu() && !menu().hidden) { closeMenu(); return; }
         if (mpState.renaming) { mpState.renaming = ''; mpState.renamingKind = ''; }
         else if (mpState.subFor) { mpState.subFor = ''; mpState.subKind = ''; }
+        else if (mpState.noteForm) { mpState.noteForm = ''; mpState.noteEditing = ''; }
         else if (mpState.editing) { mpState.editing = ''; mpState.editingKind = ''; }
         else if (mpState.form) { mpState.form = null; mpState.formSub = ''; mpState.formKind = ''; }
         else if (mpState.adding) { mpState.adding = false; mpState.addingKind = ''; }
@@ -5283,9 +5724,11 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     function markTopBar() {
       const people = Boolean(document.querySelector('#people-page') && !document.querySelector('#people-page').hidden);
       const money = Boolean(document.querySelector('#money-page') && !document.querySelector('#money-page').hidden);
-      document.querySelector('#month-button')?.setAttribute('aria-pressed', String(!people && !money));
+      const groups = groupsPageOpen();
+      document.querySelector('#month-button')?.setAttribute('aria-pressed', String(!people && !money && !groups));
       document.querySelector('#people-button')?.setAttribute('aria-pressed', String(people));
       document.querySelector('#money-button')?.setAttribute('aria-pressed', String(money));
+      document.querySelector('#groups-button')?.setAttribute('aria-pressed', String(groups));
     }
     const peoplePage = () => document.querySelector('#people-page');
     const peoplePageOpen = () => Boolean(peoplePage() && !peoplePage().hidden);
@@ -5303,6 +5746,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       }
       if (key) { ppState.key = key; ppState.box.set(key, true); document.querySelector('#pp-settle-form').dataset.dir = ''; }
       if (moneyPageOpen()) closeMoneyPage({ fromHistory: true });
+      if (groupsPageOpen()) closeGroupsPage({ fromHistory: true });
       document.querySelector('#ledger').hidden = true;
       peoplePage().hidden = false;
       markTopBar();
@@ -5630,6 +6074,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         <input type="hidden" name="day"><input type="hidden" name="month"><input type="hidden" name="by" value="me">
         <div class="pp-add-row">
           <input name="description" maxlength="80" autocomplete="off" placeholder="Description" aria-label="Description">
+          <input name="place" maxlength="60" autocomplete="off" placeholder="Comment" aria-label="Comment">
           <input name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Amount" aria-label="Amount">
           <button type="submit" class="primary-button pp-add-go" aria-label="Add"><i class="ti ti-check" aria-hidden="true"></i></button>
           <button type="button" class="icon-button" data-add-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button>
@@ -5710,7 +6155,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const holder = panelScope(month, property).sections().find(item => item.name === section && item.type === 'expense');
       if (!holder || holder.closed) return fail(`“${section}” is not open for adding in that month.`);
       const created = {
-        id: `new-${Date.now()}`, property, date, section, category, description, place: '', amount: Math.round(parsed.value * 100),
+        id: `new-${Date.now()}`, property, date, section, category, description, place: form.elements.place?.value.trim() || '', amount: Math.round(parsed.value * 100),
         ...(parsed.formula && { formula: parsed.formula }), type: 'expense', sid: newSharedKey('sh'), shared: { by: form.elements.by.value === 'friend' ? 'friend' : 'me', his, with: name }
       };
       assignSeries(created, name);
@@ -7787,53 +8232,20 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           : ['section', 'subsection'].includes(kind) ? moneyKindForLedgerSection(mKey, property, target.section)
             : ['entry', 'note'].includes(kind) ? moneyKindForLedgerEntry(kind === 'note' ? target.parentId : target.id)
               : '';
-      const moneyActions = (moneyKind, sectionName, category, create) => {
-        if (isEvent || !CLOSE_TEXT[moneyKind] || !sectionName) return [];
-        const words = {
-          borrowed: { more: 'Add more to this borrowing', less: 'Repay borrowing', create: 'Create new borrowing entry' },
-          lent: { more: 'Lend more to this', less: 'Record repayment', create: 'Create new lending entry' },
-          hold: { more: 'Add more on hold', less: 'Record amount returned', create: 'Create new on-hold entry' },
-          savings: { more: 'Add more to savings', less: 'Withdraw from savings', create: 'Create new savings entry' }
-        }[moneyKind];
-        const where = { section: sectionName, category: category || window.LedgerBlueprints.DIRECT_SUBSECTION };
-        const targetDate = target.kind === 'entry' ? transactions.find(item => item.id === target.id)?.date || '' : '';
-        const open = how => () => openMoneyPicker(mKey, property, { kind: moneyKind, how, where, targetDate });
-        return [
-          { icon: 'plus', label: words.more, hint: 'choose the existing amount to add to', run: open('more') },
-          { icon: 'arrow-back-up', label: words.less, hint: 'choose what you are paying back or taking out', run: open('less') },
-          { icon: 'file-plus', label: words.create, hint: 'record a separate original amount here', run: create }
-        ];
-      };
-      const startMoneyEntry = (sectionName, category, type, moneyKind = '', sourceRole = '') => {
-        if (!moneyKind || !CLOSE_TEXT[moneyKind]) return showToast('Choose a valid money type.');
-        return openMoneyPage(moneyKind, {
-          focus: `${property}|${sectionName}`,
-          add: { category: category || window.LedgerBlueprints.DIRECT_SUBSECTION }
-        });
-      };
       if (moneyKind && ['group', 'section', 'subsection', 'entry', 'note'].includes(kind)) {
         let sectionName = target.section || '';
-        let category = kind === 'section' ? window.LedgerBlueprints.DIRECT_SUBSECTION : target.category || '';
         if (kind === 'entry' || kind === 'note') {
           const item = transactions.find(row => row.id === (kind === 'note' ? target.parentId : target.id));
           sectionName = item?.section || '';
-          category = item?.category || '';
         }
         const focus = sectionName ? `${property}|${sectionName}` : '';
-        const manage = {
+        return write([{
           icon: 'briefcase',
           label: 'Manage in Money',
           hint: 'view and add entries in the combined money table',
           read: true,
           run: () => openMoneyPage(moneyKind, { focus })
-        };
-        const amountActions = ['section', 'subsection', 'entry'].includes(kind)
-          ? moneyActions(moneyKind, sectionName, category, () => startMoneyEntry(sectionName, category, 'net', moneyKind, CLOSE_TEXT[moneyKind].role))
-          : [];
-        return write([
-          ...group('Manage amount', 'arrows-exchange', 'add to, repay, or release an amount', amountActions),
-          manage
-        ]);
+        }]);
       }
       // Ordering a subsection: by day or by amount, a second use flips it. (Swiping across its heading does the same.)
       const sortItems = () => {
@@ -7945,14 +8357,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         const section = custom && !isEvent
           ? panelScope(mKey, property).sections().find(item => item.type === 'net' && item.name === target.section)
           : null;
-        const moneyKind = custom && CLOSE_TEXT[target.kindOf] ? target.kindOf : '';
         return write([
-          ...(isEvent ? [] : moneyKind
-            ? [
-              { icon: 'plus', label: 'Add entry', hint: 'straight to this section', run: () => addDirectEntry(mKey, property, target.type, target.section) },
-              ...group('Manage amount', 'arrows-exchange', 'add to, repay, or create an amount', moneyActions(moneyKind, target.section, window.LedgerBlueprints.DIRECT_SUBSECTION, () => addDirectEntry(mKey, property, target.type, target.section, CLOSE_TEXT[moneyKind].role)))
-            ]
-            : [{ icon: 'plus', label: 'Add entry', hint: 'straight to this section', run: () => addDirectEntry(mKey, property, target.type, target.section) }]),
+          ...(isEvent ? [] : [{ icon: 'plus', label: 'Add entry', hint: 'straight to this section', run: () => addDirectEntry(mKey, property, target.type, target.section) }]),
           { icon: 'plus', label: 'Add subsection', run: add },
           ...group('Share & settle', 'users', 'use as a repayment', repayLinkItems(target)),
           ...(section?.mergedSections?.length > 1
@@ -7995,14 +8401,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         const setupItems = target.kindOf && home && !isEvent
           ? [{ icon: 'adjustments-horizontal', label: 'Set up how it counts…', hint: `in “${home}”`, run: () => openSectionSetup(mKey, property, home, target.category) }]
           : [];
-        const moneyKind = target.kindOf && CLOSE_TEXT[target.kindOf] ? target.kindOf : '';
         return write([
-          ...(moneyKind ? [{ icon: 'plus', label: 'Add entry', hint: 'to this subsection', run: add }] : []),
-          ...(moneyKind
-            ? group('Manage amount', 'arrows-exchange', 'add to, repay, or create an amount', moneyActions(moneyKind, home, target.category, () => {
-              startMoneyEntry(home, target.category, target.type, moneyKind, CLOSE_TEXT[moneyKind].role);
-            }))
-            : [{ icon: 'plus', label: 'Add entry', hint: 'to this subsection', run: add }]),
+          { icon: 'plus', label: 'Add entry', hint: 'to this subsection', run: add },
           ...groupItems(target),
           ...group('Share & settle', 'users', 'use as a repayment, set how it counts', [...repayLinkItems(target), ...roleItems, ...setupItems]),
           ...group('Order, move & copy', 'arrows-move', clipboard ? 'something is ready to paste' : 'sort, cut, copy, paste', [...sortItems(), ...cutItems(), { icon: 'copy', label: 'Copy subsection', run: () => copySubsection(mKey, property, target.type, home, target.category) }, ...pasteAction]),
@@ -8032,24 +8432,6 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           const section = panelScope(mKey, property).sections().find(item => item.type === 'net' && item.name === row.section);
           if (!section) return [];
           return [];
-        })();
-        const entryMoneyActions = (() => {
-          const row = transactions.find(item => item.id === target.id);
-          if (!row || row.type !== 'net' || isEvent) return [];
-          const section = panelScope(mKey, property).sections().find(item => item.type === 'net' && item.name === row.section);
-          const moneyKind = section && CLOSE_TEXT[ExpenseStore.sectionKind(section)] ? ExpenseStore.sectionKind(section) : '';
-          return moneyKind
-            ? group('Manage amount', 'arrows-exchange', 'add to, repay, or create an amount',
-              moneyActions(moneyKind, row.section, row.category, () => startMoneyEntry(row.section, row.category, row.type, moneyKind, CLOSE_TEXT[moneyKind].role)))
-            : [];
-        })();
-        const addMoneyEntry = (() => {
-          const row = transactions.find(item => item.id === target.id);
-          if (!row || row.type !== 'net' || isEvent) return [];
-          const section = panelScope(mKey, property).sections().find(item => item.type === 'net' && item.name === row.section);
-          return section && CLOSE_TEXT[ExpenseStore.sectionKind(section)]
-            ? [{ icon: 'plus', label: 'Add entry', hint: `alongside this entry in ${row.category}`, run: () => startMoneyEntry(row.section, row.category, row.type) }]
-            : [];
         })();
         // Money laid out for a group is divided, so the entry itself says how much of it was mine. Only such an entry
         // is asked: a repayment, a savings pot or an ordinary expense has nothing to split. The choices sit together
@@ -8097,10 +8479,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         return write([
           { icon: 'pencil', label: 'Edit', hint: 'name, amount, date', run: edit({ kind: 'entry', id: target.id }) },
           { icon: 'corner-down-right', label: 'Add note', hint: 'a line inside this entry', run: add },
-          ...addMoneyEntry,
           ...groupItems(target),
           ...group('Share & settle', 'users', 'split a cost, repay, link to a shared expense', [...sharedAction(target.id), ...repayLinkItems(target), ...splitItems, ...allocItems, ...moneyItems]),
-          ...entryMoneyActions,
           ...group('Move & copy', 'arrows-move', clipboard ? 'something is ready to paste' : 'move, copy, cut, paste', [...cutItems(), ...moveToItems(), { icon: 'copy', label: 'Copy entry', hint: 'with its notes', run: () => copyEntry(target.id) }, ...pasteAction]),
           ...group('Details', 'notes', 'description, tags, special card', [...[aboutAction(target)].filter(Boolean), { icon: 'hash', label: 'Tags…', run: () => openTagPicker(target.row.querySelector('.ledger-entry-desc') || target.row) }, ...cardLinkAction(target.id)]),
           { icon: 'trash', label: 'Delete entry', hint: 'and its notes; it goes to the bin', danger: true, run: () => deleteRow({ deleteRow: 'entry', entryId: target.id }) }

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs'); const vm = require('vm'); const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'kajanauday.js'), 'utf8');
 const grab = name => { const m = src.match(new RegExp(`\\n    (?:async )?function ${name}\\(`)); if (!m) throw new Error('missing ' + name); let i = m.index + 1; const end = src.indexOf('\n    }\n', i); return src.slice(i, end + 7); };
-const names = ['sharedEntryRow', 'ppRowFormHtml', 'ppEntryDetailHtml', 'sharedEntryList', 'ppPaymentRows', 'sharedBoxHtml'];
+const names = ['sharedEntryRow', 'ppAddPaneHtml', 'saveSharedAdd', 'ppRowFormHtml', 'ppEntryDetailHtml', 'sharedEntryList', 'ppPaymentRows', 'sharedBoxHtml'];
 const SL = require('../shared-ledger.js');
 const ctx = vm.createContext({ SharedLedger: SL, console });
 vm.runInContext(`
@@ -15,15 +15,33 @@ vm.runInContext(`
   const regions = { jpy: { code: 'JPY', color: 'japan' } };
   let isViewer = false;
   const ppState = { order: 'date', open: new Set(), notesOpen: new Set(), editing: '', noteEdit: '', adding: '', renaming: '', key: null, ticked: new Set(), box: new Map() };
-  const store = { sharedReportPeople: () => [], repayTargets: () => [] };
-  const ppAddPaneHtml = () => '<form class="pp-add"></form>';
+  const section = { name: 'Expenses', type: 'expense', subsections: ['Food'] };
+  const transactions = [];
+  const store = {
+    sharedReportPeople: () => [], repayTargets: () => [],
+    ensureAllYears: async () => {}, ensureMonth: async () => {},
+    ownSections: () => [section], refreshSharedReport: async () => {}
+  };
+  const ExpenseStore = { readAmount: value => ({ value: Number(value), empty: false, error: '' }) };
+  const ppAddTarget = () => ({ property: 'jpy', name: 'Sairam' });
+  const panelScope = () => ({ sections: () => [section] });
+  const dateFromForm = () => '2026-12-06';
+  const yearMonthOf = () => [2026, 11];
+  const NEW_SECTION = '__new__';
+  const assignSeries = () => {};
+  const trackSave = () => {};
+  const saveTransactions = () => {};
+  const newSharedKey = () => 'sh1';
+  const renderSharedPanel = () => {};
+  const renderLedger = () => {};
+  const showToast = () => {};
+  const sharedParse = () => ({ property: 'jpy', name: 'Sairam' });
   const repayLabel = () => '';
   const ppDay = date => { const [y, m, d] = String(date).split('-'); return !y || !m || !d ? String(date || '') : d === '00' ? '—' : d + '.' + m + '.' + y.slice(-2); };
-  const ExpenseStore = {};
   ${names.map(grab).join('\n')}
-  globalThis.run = { sharedBoxHtml, ppState };
+  globalThis.run = { sharedBoxHtml, ppAddPaneHtml, saveSharedAdd, ppState, transactions };
 `, ctx);
-const { sharedBoxHtml, ppState } = ctx.run;
+const { sharedBoxHtml, ppAddPaneHtml, saveSharedAdd, ppState, transactions } = ctx.run;
 const entry = (id, by, owed, over = {}) => ({ id, date: '2026-10-30', amount: 1000, paidBy: by, hisPct: 50, shared: true, description: 'Dinner', owed, closedBy: '', place: '', about: '', notes: [], ...over });
 const empty = { receivable: [], payable: [], receivableTotal: 0, payableTotal: 0, net: 0, buffer: 0, overall: 0 };
 const ok = (label, html, ...must) => test(label, () => { must.forEach(part => assert.ok(html.includes(part), `missing ${part}`)); });
@@ -31,6 +49,26 @@ const ok = (label, html, ...must) => test(label, () => { must.forEach(part => as
 const e1 = entry('a', 'me', 500), e2 = entry('b', 'friend', 300, { place: 'cab', notes: [{ id: 'n1', date: '2026-10-30', description: 'Fare', place: '', amount: 300 }], about: 'x' });
 const running = { key: 'jpy|Sairam', property: 'jpy', name: 'Sairam', bundle: { entries: [e1, e2], settles: [], pending: { ...empty, receivable: [{ id: 'a', entry: e1, owed: 500, direction: 'friend-owes-me' }], payable: [{ id: 'b', entry: e2, owed: 300, direction: 'i-owe-friend' }], receivableTotal: 500, payableTotal: 300, net: 200, overall: 200 } } };
 ok('running box', sharedBoxHtml(running, { entries: [e1, e2], series: [] }), 'data-settle-pick', 'data-add-open', 'data-rename-open', 'Dinner');
+test('shared expense add form accepts a comment like a normal month entry', () => {
+  const html = ppAddPaneHtml({ key: 'jpy|Sairam', name: 'Sairam' });
+  assert.ok(html.includes('name="description"'));
+  assert.ok(html.includes('name="place" maxlength="60"') && html.includes('placeholder="Comment"'));
+  assert.ok(html.includes('name="amount"'));
+});
+test('adding a shared expense saves its comment on the ledger entry', async () => {
+  const error = { hidden: true };
+  const form = {
+    elements: {
+      with: { value: 'Sairam' }, month: { value: '2026-12' }, where: { value: 'Expenses\u0001Food' },
+      newName: { value: '' }, day: { value: '6' }, description: { value: 'Dinner' },
+      place: { value: 'Near the station' }, amount: { value: '25' }, his: { value: '50' }, by: { value: 'me' }
+    },
+    querySelector: selector => selector === '.settings-error' ? error : { disabled: false }
+  };
+  await saveSharedAdd(form);
+  assert.equal(transactions.at(-1).description, 'Dinner');
+  assert.equal(transactions.at(-1).place, 'Near the station');
+});
 // 2. held-ahead box (nothing open, money held)
 const held = { key: 'jpy|Sai', property: 'jpy', name: 'Sai', bundle: { entries: [], settles: [{ id: 's1', date: '2026-10-31', credit: -3576900, note: 'rent was changed' }], pending: { ...empty, buffer: -3576900, overall: 3576900 } } };
 ok('held box', sharedBoxHtml(held, { entries: [], series: [] }), 'pp-held', 'data-held-clear="jpy|Sai"', 'rent was changed');

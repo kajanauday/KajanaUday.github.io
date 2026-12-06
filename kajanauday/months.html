@@ -55,7 +55,7 @@
       <button type="button" class="icon-button nav-month-button" id="month-button" aria-label="Monthly ledger" title="Monthly ledger" aria-pressed="true"><i class="ti ti-calendar-month" aria-hidden="true"></i><span class="nav-label">Month</span></button>
       <div class="nav-side nav-right">
         <button type="button" class="icon-button" id="people-button" aria-label="People: shared balances" title="People: who owes whom, and what is open"><i class="ti ti-users" aria-hidden="true"></i><span class="nav-label">People</span></button>
-        <button type="button" class="icon-button" id="groups-button" aria-label="Groups" title="Groups: things gathered from any month or year"><i class="ti ti-stack-2" aria-hidden="true"></i><span class="nav-label">Groups</span></button>
+        <button type="button" class="icon-button" id="groups-button" aria-label="Groups" title="Groups: things gathered from any month or year" aria-pressed="false"><i class="ti ti-stack-2" aria-hidden="true"></i><span class="nav-label">Groups</span></button>
       </div>
     </nav>
     <div class="currency-view-controller">
@@ -116,12 +116,21 @@
           <button type="button" class="year-tab" data-mp-kind="hold" aria-pressed="false" title="On hold"><i class="ti ti-lock" aria-hidden="true"></i> Hold</button>
           <button type="button" class="year-tab" data-mp-kind="savings" aria-pressed="false" title="Savings"><i class="ti ti-pig-money" aria-hidden="true"></i> Savings</button>
         </div>
+        <button type="button" class="quiet-button mp-add-card" data-mp-add-card aria-expanded="false"><i class="ti ti-plus" aria-hidden="true"></i> Add card</button>
       </div>
     </div>
     <div class="pp-new" id="mp-new"></div>
     <div class="mp-menu" id="mp-menu" role="menu" hidden></div>
     <p class="pp-empty" id="mp-empty" hidden></p>
     <div class="ledger-panels pp-boxes" id="mp-boxes"></div>
+  </main>
+
+  <main class="people-page group-page" id="groups-page" hidden>
+    <h1 class="sr-only">Groups</h1>
+    <div class="pp-head">
+      <div class="pp-title"><p>Gather things from any month or year</p><h2>Groups</h2></div>
+    </div>
+    <div class="group-page-content" id="groups-content"></div>
   </main>
 
   <dialog class="modal day-dialog" id="day-dialog" aria-labelledby="day-title">
