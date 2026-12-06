@@ -30,7 +30,6 @@ for (const [kind, title, icon, role, firstDir, lessDir] of KINDS) {
     assert.equal(ravi.out, out);
     assert.equal(ravi.inn, inn);
     const page = html(w, '#mp-boxes');
-    assert.ok(html(w, '#mp-title').includes(`ti-${icon}`));
     assert.ok(page.includes('Ravi') && page.includes('Asha'));
     // the two directions are told apart by colour class and by sign
     const rows = [...page.matchAll(/class="pp-row mp-row (mp-out|mp-in)[^"]*" data-mp-row="[^"]+"[^>]*>[\s\S]*?<b>([^<]*)<\/b>\s*<\/span><\/div>/g)];
@@ -124,6 +123,22 @@ test('a box with nothing open is folded under Settled, which is hidden until ope
   await w.api.mp.moneyAddEntry({ key: 'inr|Done', date: '2026-10-09', description: 'More', amount: 100 });
   w.api.mp.renderMoneyPage();
   assert.ok(html(w, '#mp-boxes').includes('Done'));
+});
+
+test('all view keeps money types separate and does not render add buttons inside boxes', async () => {
+  const w = world();
+  w.source('lent', { section: 'Ravi', description: 'Lent', amount: 10000 });
+  w.source('borrowed', { section: 'Asha', description: 'Borrowed', amount: 20000 });
+  w.source('hold', { section: 'Cash', description: 'Held', amount: 30000 });
+  w.source('savings', { section: 'Travel', description: 'Saved', amount: 40000 });
+  await open(w, 'all');
+  const page = html(w, '#mp-boxes');
+  assert.ok(!page.includes('mp-kind-heading'), 'All view has no redundant kind section headings');
+  for (const name of ['Ravi', 'Asha', 'Cash', 'Travel']) assert.ok(page.includes(name));
+  assert.ok(!page.includes('data-mp-box-act') && !page.includes('mp-box-action') && !page.includes('mp-none-add'));
+  const opened = await w.api.mp.moneyAddEntry({ key: 'inr|Asha', date: '2026-10-10', description: 'Repayment', amount: -1000, kind: 'borrowed' });
+  assert.equal(opened.error, undefined, opened.error);
+  assert.equal(w.transactions.find(row => row.description === 'Repayment').moneyRole, 'borrow');
 });
 
 test('amounts in two currencies stay in separate boxes even with the same name', async () => {
@@ -239,6 +254,13 @@ test('right-click offers Add entry, Add subsection and Add section (and Change /
   page.listeners.contextmenu(ev({ '.mp-box': { dataset: { mpKey: 'inr|Ravi' } } }));
   assert.ok(menu.innerHTML.includes('>Add entry<') || menu.innerHTML.includes('Add entry</span>'));
   assert.ok(!menu.innerHTML.includes('Delete this entry'));
+  // on a subsection, the entry action is scoped to that subsection
+  page.listeners.contextmenu(ev({ '.mp-box': { dataset: { mpKey: 'inr|Ravi', mpKind: 'lent' } }, '[data-mp-sub]': { dataset: { mpSub: 'Laptop' } } }));
+  assert.ok(menu.innerHTML.includes('Add entry to Laptop'));
+  // on the empty list, section creation remains available without an add button
+  page.listeners.contextmenu(ev({ '#mp-boxes, #mp-empty, #mp-settled-boxes': {} }));
+  assert.equal((menu.innerHTML.match(/data-mp-act=/g) || []).length, 1);
+  assert.ok(menu.innerHTML.includes('Add section'));
   // typing in a field keeps the browser's own menu
   let prevented = false;
   page.listeners.contextmenu(ev({ 'input, select, textarea, form': {} }, { preventDefault() { prevented = true; } }));
@@ -342,7 +364,7 @@ test('clicking any entry of the month opens the right page at its box, with Sett
   assert.ok(w.toasts.some(text => /not part of/.test(text)));
 });
 
-test('the page\'s own buttons and forms: tabs, new section, entry form, signed amount, save, rename, settled fold, cancel', async () => {
+test('the page\'s context menu and forms: tabs, new section, entry form, signed amount, save, rename, settled fold, cancel', async () => {
   const w = world();
   w.source('lent', { section: 'Ravi', description: 'Lent', amount: 80000 });
   await open(w, 'lent');
@@ -352,12 +374,16 @@ test('the page\'s own buttons and forms: tabs, new section, entry form, signed a
   const field = (value = '') => ({ value, checked: false, focus() {}, select() {} });
   const err = { textContent: '', hidden: true };
   const formOf = (matches, dataset, elements) => ({ elements, dataset, matches: sel => sel === matches, querySelector: () => err });
-  await page.listeners.click(ev({ '[data-mp-kind]': { dataset: { mpKind: 'borrowed' } } }));
+  await page.listeners.click(ev({ '.mp-kinds [data-mp-kind]': { dataset: { mpKind: 'borrowed' } } }));
   assert.equal(w.api.mp.mpState.kind, 'borrowed');
-  await page.listeners.click(ev({ '[data-mp-kind]': { dataset: { mpKind: 'lent' } } }));
+  await page.listeners.click(ev({ '.mp-kinds [data-mp-kind]': { dataset: { mpKind: 'lent' } } }));
   // a new section via right-click menu, then its entry form opens
-  w.api.mp.mpState.adding = true;
-  w.api.mp.renderMoneyPage();
+  await page.listeners.contextmenu({
+    target: { closest: selector => selector === '#mp-boxes, #mp-empty, #mp-settled-boxes' ? {} : null },
+    preventDefault() {}, clientX: 20, clientY: 20
+  });
+  assert.ok(w.document.querySelector('#mp-menu').innerHTML.includes('Add section'));
+  await page.listeners.click(ev({ '[data-mp-act]': { dataset: { mpAct: 'section', key: '', sub: '', kind: 'lent' } } }));
   assert.ok(html(w, '#mp-new').includes('data-mp-new'));
   await page.listeners.submit({ preventDefault() {}, target: formOf('[data-mp-new]', {}, { currency: field('inr'), name: field('Asha'), date: field('2026-10-03') }) });
   assert.ok(w.sections('2026-10').find(item => item.name === 'Asha'));

@@ -1206,6 +1206,16 @@ details.ledger-carry.is-balance.has-parts[open] > summary > i { transform: rotat
    entries follow a "from <Month>" line with what that month came to; the month name opens the month there. */
 .month-block.is-year { margin-bottom: 10px; padding-bottom: 12px; }
 .month-block.is-year + .month-block { border-top: 0; }
+@container (max-width: 560px) {
+  .month-block.is-year .ledger-panel-head { flex-wrap: wrap; }
+  .month-block.is-year .ledger-panel-head .ledger-totals {
+    flex: 1 1 100%;
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}
 .ledger-month-from { min-height: 28px; display: grid; grid-template-columns: 14px auto minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-top: 4px; border-bottom: 1px dashed var(--line); color: var(--muted); font-size: 12.5px; }
 .ledger-month-from:first-child { margin-top: 0; }
 /* A month inside a year-card subsection: its name opens and closes it, like a subsection; opened, its entries follow. */
@@ -2431,9 +2441,9 @@ details.shared-settle[open] > summary i { transform: rotate(90deg); }
 
 /* Month rows and currency headings: figures grouped as in a cash-flow statement (in | out | set aside | balance), groups told apart by space and a hairline. */
 .ms-kv + .ms-kv::before { content: ""; padding: 0 5px; }
-.ms-kv.is-gap::before { content: ""; display: inline-block; align-self: center; width: 1px; height: 12px; margin: 0 9px 0 6px; padding: 0; background: var(--line-strong); opacity: .6; }
+.ms-kv.is-gap::before { content: none; }
 .month-block.is-empty:not(.is-open) .ms-kv.balance.is-gap::before { content: ""; }
-.ledger-totals span.group-start { margin-left: 8px; padding-left: 12px; border-left: 1px solid var(--line); }
+.ledger-totals span.group-start { margin-left: 8px; padding-left: 12px; border-left: 0; }
 .ledger-totals span.group-start::before { padding: 0; }
 
 /* Month rows: the dot standing for an empty figure is twice as big. */
@@ -2573,6 +2583,8 @@ details.shared-settle[open] > summary i { transform: rotate(90deg); }
 .pp-title h2 { margin: 0; font-size: 21px; }
 .pp-back { display: inline-flex; align-items: center; gap: 6px; }
 .pp-controls { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.mp-kinds { flex-wrap: nowrap; gap: 1px; max-width: 100%; overflow-x: auto; }
+.mp-kinds .year-tab { min-width: 0; padding-inline: 5px; white-space: nowrap; }
 .pp-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--surface); }
 .pp-seg button { height: 30px; padding: 0 13px; border: 0; background: transparent; color: var(--muted); font: 600 12.5px inherit; font-family: inherit; cursor: pointer; }
 .pp-seg button + button { border-left: 1px solid var(--line); }
@@ -3029,8 +3041,6 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .money-page[hidden], .mp-box[hidden] { display: none !important; }
 .mp-kinds button { display: inline-flex; align-items: center; gap: 5px; }
 .mp-kinds button i { font-size: 14px; }
-#mp-title { display: flex; align-items: center; gap: 8px; }
-#mp-title i { color: var(--brand); }
 .pp-settled-toggle { display: flex; align-items: center; gap: 8px; width: fit-content; padding: 4px 2px; border: 0; background: transparent; color: var(--muted); font: 600 12.5px var(--sans, inherit); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
 .pp-settled-toggle i { transition: transform .15s; }
 .pp-settled-toggle[aria-expanded="true"] i { transform: rotate(90deg); }

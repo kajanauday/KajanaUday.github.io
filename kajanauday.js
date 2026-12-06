@@ -4711,17 +4711,17 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     // money coming in (got back, borrowed, withdrawn) in the other. Everything is the ledger's own entries: adding, changing or deleting here is
     // the same as in the month card, and the other way round. Sections with nothing open are folded away under "Settled".
     const MONEY_PAGES = {
-      lent: { title: 'Lending', icon: 'arrow-up-right', none: 'Nothing lent yet. Use + to add a person or scheme.', name: 'Person or scheme' },
-      borrowed: { title: 'Borrowing', icon: 'arrow-down-left', none: 'Nothing borrowed yet. Use + to add a lender or loan.', name: 'Lender or loan' },
-      hold: { title: 'On hold', icon: 'lock', none: 'Nothing on hold yet. Use + to add a deposit or advance.', name: 'What it is held for' },
-      savings: { title: 'Savings', icon: 'pig-money', none: 'No savings yet. Use + to add a pot or scheme.', name: 'Pot or scheme' }
+      lent: { title: 'Lending', icon: 'arrow-up-right', none: 'Nothing lent yet. Right-click here to add a section.', name: 'Person or scheme' },
+      borrowed: { title: 'Borrowing', icon: 'arrow-down-left', none: 'Nothing borrowed yet. Right-click here to add a section.', name: 'Lender or loan' },
+      hold: { title: 'On hold', icon: 'lock', none: 'Nothing on hold yet. Right-click here to add a section.', name: 'What it is held for' },
+      savings: { title: 'Savings', icon: 'pig-money', none: 'No savings yet. Right-click here to add a section.', name: 'Pot or scheme' }
     };
     // The two directions an entry can have in each kind: the first is the original (lent, borrowed, held, saved), the second takes from it.
     const MP_WORDS = {
       borrowed: { first: 'Borrowed', less: 'Paid back' }, lent: { first: 'Lent', less: 'Got back' },
       hold: { first: 'Held', less: 'Got back' }, savings: { first: 'Saved', less: 'Withdrawn' }
     };
-    const mpState = { kind: 'lent', open: false, showSettled: false, form: null, formSub: '', subFor: '', editing: '', adding: false, renaming: '', menu: null };
+    const mpState = { kind: 'lent', open: false, showSettled: false, form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '', menu: null };
     const moneyPageEl = () => document.querySelector('#money-page');
     const moneyPageOpen = () => Boolean(mpState.open && moneyPageEl() && !moneyPageEl().hidden);
     // Which way the money moves for an entry of a role: 'out' leaves me, 'in' comes to me, '' neither (an explanation, such as a write-off).
@@ -4781,7 +4781,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     // One line, opened empty like the month's own add row: a date (a calendar opens when it is clicked), a description and an amount typed with its
     // sign. Enter moves to the next field and saves from the last. Which subsection it goes in comes from where it was opened (right-click one).
     function moneyEntryFormHtml(box, kind, sub = '') {
-      return `<form class="pp-add mp-form mp-line" data-mp-add="${escapeHtml(box.key)}" data-mp-sub="${escapeHtml(sub)}" novalidate>
+      return `<form class="pp-add mp-form mp-line" data-mp-add="${escapeHtml(box.key)}" data-mp-sub="${escapeHtml(sub)}" data-mp-kind="${kind}" novalidate>
         <div class="pp-add-row">
           <input name="date" type="date" aria-label="Date" title="Click to pick the date">
           <input name="description" maxlength="80" autocomplete="off" placeholder="Description${sub ? ` (in ${escapeHtml(sub)})` : ''}" aria-label="Description">
@@ -4792,8 +4792,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         <p class="settings-error" role="alert" hidden></p>
       </form>`;
     }
-    function moneySubFormHtml(box) {
-      return `<form class="pp-add mp-form mp-line" data-mp-newsub="${escapeHtml(box.key)}" novalidate>
+    function moneySubFormHtml(box, kind) {
+      return `<form class="pp-add mp-form mp-line" data-mp-newsub="${escapeHtml(box.key)}" data-mp-kind="${kind}" novalidate>
         <div class="pp-add-row">
           <input name="name" maxlength="40" autocomplete="off" placeholder="New subsection in ${escapeHtml(box.name)}" aria-label="New subsection">
           <button type="submit" class="primary-button pp-add-go" aria-label="Add"><i class="ti ti-check" aria-hidden="true"></i></button>
@@ -4810,7 +4810,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const tone = dir === 'out' ? 'mp-out' : dir === 'in' ? 'mp-in' : '';
       if (mpState.editing === item.id) {
         const last = new Date(Number(item.date.slice(0, 4)), Number(item.date.slice(5, 7)), 0).getDate();
-        return `<form class="pp-row-form mp-row-form ${tone}" data-mp-edit="${escapeHtml(item.id)}" novalidate>
+        return `<form class="pp-row-form mp-row-form ${tone}" data-mp-edit="${escapeHtml(item.id)}" data-mp-kind="${kind}" novalidate>
           <input name="day" data-day-input type="text" pattern="[0-9]*" maxlength="2" min="1" max="${last}" inputmode="numeric" autocomplete="off" value="${Number(item.date.slice(8, 10))}" aria-label="Day">
           <input name="description" maxlength="80" autocomplete="off" value="${escapeHtml(item.description)}" aria-label="Description">
           <input name="amount" type="text" inputmode="text" autocomplete="off" value="${(sign * amount / 100).toFixed(2)}" aria-label="Amount" title="${escapeHtml(MP_HINT[kind])}">
@@ -4819,7 +4819,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           <button type="button" class="icon-button pp-danger" data-mp-delete="${escapeHtml(item.id)}" aria-label="Delete" title="Delete this entry"><i class="ti ti-trash" aria-hidden="true"></i></button>
           <p class="settings-error" role="alert" hidden></p></form>`;
       }
-      return `<div class="pp-row mp-row ${tone}${isViewer ? '' : ' is-editable'}" data-mp-row="${escapeHtml(item.id)}" data-mp-sub="${escapeHtml(item.category)}" title="${isViewer ? '' : 'Double-click to change'}">
+      return `<div class="pp-row mp-row ${tone}${isViewer ? '' : ' is-editable'}" data-mp-row="${escapeHtml(item.id)}" data-mp-sub="${escapeHtml(item.category)}" data-mp-kind="${kind}" title="${isViewer ? '' : 'Double-click to change'}">
         <time class="pp-date" datetime="${escapeHtml(item.date)}">${escapeHtml(ppDay(item.date))}</time>
         <span class="pp-what"><b>${escapeHtml(item.description)}</b>${item.place ? `<em class="pp-comment">${escapeHtml(item.place)}</em>` : ''}<i class="pp-split">${escapeHtml(tag)}</i></span>
         <span class="pp-due"><b>${escapeHtml(exactMoney(amount, box.property))}</b></span></div>`;
@@ -4834,13 +4834,14 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         const rows = box.rows.filter(row => row.item.category === sub.name).sort(newest);
         if (!rows.length && sub.name === direct) return '';
         const heading = sub.name === direct ? '' : `<div class="pp-group" data-mp-sub="${escapeHtml(sub.name)}"><span>${escapeHtml(sub.name)}</span><b>${money(Math.abs(rows.reduce((sum, row) => sum + row.delta, 0)))}</b></div>`;
-        return heading + (mpState.form === box.key && mpState.formSub === sub.name && sub.name !== direct ? moneyEntryFormHtml(box, kind, sub.name) : '') + rows.map(row => moneyRowHtml(row, box, kind)).join('');
+        return heading + (mpState.form === box.key && mpState.formKind === kind && mpState.formSub === sub.name && sub.name !== direct ? moneyEntryFormHtml(box, kind, sub.name) : '') + rows.map(row => moneyRowHtml(row, box, kind)).join('');
       }).join('');
-      const open = mpState.form === box.key;
-      const renaming = mpState.renaming === box.key;
-      return `<section class="ledger-panel ${regions[box.property]?.color || ''} pp-box mp-box${box.settled ? ' is-settled' : ''}" data-mp-key="${escapeHtml(box.key)}">
+      const open = mpState.form === box.key && mpState.formKind === kind;
+      const renaming = mpState.renaming === box.key && mpState.renamingKind === kind;
+      const subFormOpen = mpState.subFor === box.key && mpState.subKind === kind;
+      return `<section class="ledger-panel ${regions[box.property]?.color || ''} pp-box mp-box${box.settled ? ' is-settled' : ''}" data-mp-key="${escapeHtml(box.key)}" data-mp-kind="${kind}">
         <header class="ledger-panel-head">
-          ${renaming ? `<form class="pp-rename" data-mp-rename="${escapeHtml(box.key)}" novalidate><input name="name" maxlength="40" autocomplete="off" value="${escapeHtml(box.name)}" aria-label="New name"><button type="submit" class="primary-button pp-add-go" aria-label="Save the name"><i class="ti ti-check" aria-hidden="true"></i></button><button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button></form>`
+          ${renaming ? `<form class="pp-rename" data-mp-rename="${escapeHtml(box.key)}" data-mp-kind="${kind}" novalidate><input name="name" maxlength="40" autocomplete="off" value="${escapeHtml(box.name)}" aria-label="New name"><button type="submit" class="primary-button pp-add-go" aria-label="Save the name"><i class="ti ti-check" aria-hidden="true"></i></button><button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button></form>`
             : `<h3>${escapeHtml(box.name)} <small>${escapeHtml(regions[box.property]?.code || box.property)}</small>${isViewer ? '' : `<button type="button" class="pp-name-pen" data-mp-rename-open="${escapeHtml(box.key)}" aria-label="Rename ${escapeHtml(box.name)}" title="Rename (in every month)"><i class="ti ti-pencil" aria-hidden="true"></i></button>`}</h3>`}
           <div class="ledger-totals pp-totals">
             <span class="mp-out" title="Money that went out">${money(box.out)}</span>
@@ -4849,15 +4850,18 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           <span class="pp-bal balance" title="${box.settled ? 'Settled: nothing is open' : 'Still open'}">${box.settled ? '0' : money(box.balance)}</span>
         </header>
         ${open && !mpState.formSub ? moneyEntryFormHtml(box, kind) : ''}
-        ${mpState.subFor === box.key ? moneySubFormHtml(box) : ''}
-        <div class="pp-list">${body || '<p class="pp-none">No entries yet. Use + to add one.</p>'}</div>
+        ${subFormOpen ? moneySubFormHtml(box, kind) : ''}
+        <div class="pp-list">${body || '<p class="pp-none">No entries yet.</p>'}</div>
       </section>`;
     }
-    function moneyNewPaneHtml(kind) {
+    function moneyNewPaneHtml(kind, allKinds = false) {
       const options = Object.entries(regions).sort((a, b) => (a[1].order ?? 0) - (b[1].order ?? 0)).map(([key, region]) => `<option value="${escapeHtml(key)}">${escapeHtml(region.code || key)}</option>`).join('');
+      const kinds = Object.keys(MONEY_PAGES);
+      const kindSelect = allKinds ? `<select name="kind" aria-label="Money type">${kinds.map(item => `<option value="${item}"${item === kind ? ' selected' : ''}>${escapeHtml(MONEY_PAGES[item].title)}</option>`).join('')}</select>` : `<input type="hidden" name="kind" value="${kind}">`;
       return `<section class="ledger-panel pp-box pp-newbox"><header class="ledger-panel-head"><h3>New ${escapeHtml(MONEY_PAGES[kind].title.toLowerCase())} section</h3></header>
         <form class="pp-add mp-new" data-mp-new novalidate>
           <div class="pp-add-row">
+            ${kindSelect}
             <select name="currency" aria-label="Currency">${options}</select>
             <input name="name" maxlength="40" autocomplete="off" placeholder="${escapeHtml(MONEY_PAGES[kind].name)}" aria-label="Name">
             <input name="date" type="date" aria-label="Month it starts in" title="Click to pick the date">
@@ -4869,24 +4873,27 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     }
     function renderMoneyPage() {
       const kind = mpState.kind;
-      const boxes = moneyBoxes(kind);
+      const allKinds = kind === 'all';
+      const kinds = allKinds ? Object.keys(MONEY_PAGES) : [kind];
+      const groups = kinds.map(item => ({ kind: item, boxes: moneyBoxes(item) }));
+      const boxes = groups.flatMap(group => group.boxes.map(box => ({ ...box, moneyKind: group.kind })));
       const active = boxes.filter(box => !box.settled);
       const done = boxes.filter(box => box.settled);
-      document.querySelector('#mp-title').innerHTML = `<i class="ti ti-${MONEY_PAGES[kind].icon}" aria-hidden="true"></i> ${escapeHtml(MONEY_PAGES[kind].title)}`;
-      document.querySelectorAll('[data-mp-kind]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mpKind === kind)));
-      if (document.querySelector('#mp-new-btn')) {
-        document.querySelector('#mp-new-btn').hidden = isViewer;
-        document.querySelector('#mp-new-btn').setAttribute('aria-expanded', String(mpState.adding));
-      }
-      document.querySelector('#mp-new').innerHTML = !isViewer && mpState.adding ? moneyNewPaneHtml(kind) : '';
-      document.querySelector('#mp-boxes').innerHTML = active.map(box => moneyBoxHtml(box, kind)).join('');
+      document.querySelectorAll('.mp-kinds [data-mp-kind]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mpKind === kind)));
+      document.querySelector('#mp-new').innerHTML = !isViewer && mpState.adding ? moneyNewPaneHtml(mpState.addingKind || (allKinds ? 'lent' : kind), allKinds) : '';
+      const renderGroups = (settled = false) => groups.map(group => {
+        const items = group.boxes.filter(box => box.settled === settled);
+        if (!allKinds) return items.map(box => moneyBoxHtml(box, group.kind)).join('');
+        return items.length ? items.map(box => moneyBoxHtml(box, group.kind)).join('') : '';
+      }).join('');
+      document.querySelector('#mp-boxes').innerHTML = renderGroups(false);
       document.querySelector('#mp-empty').hidden = boxes.length > 0;
-      document.querySelector('#mp-empty').textContent = MONEY_PAGES[kind].none;
+      document.querySelector('#mp-empty').textContent = allKinds ? 'No money sections yet.' : MONEY_PAGES[kind].none;
       document.querySelector('#mp-settled').hidden = !done.length;
       document.querySelector('#mp-settled-count').textContent = String(done.length);
       document.querySelector('#mp-settled-toggle').setAttribute('aria-expanded', String(mpState.showSettled));
       document.querySelector('#mp-settled-boxes').hidden = !mpState.showSettled;
-      document.querySelector('#mp-settled-boxes').innerHTML = mpState.showSettled ? done.map(box => moneyBoxHtml(box, kind)).join('') : '';
+      document.querySelector('#mp-settled-boxes').innerHTML = mpState.showSettled ? renderGroups(true) : '';
       return boxes;
     }
     // The section of a kind in one month, made if it is not there: the same name and kind the page's box has, so the month card shows it too.
@@ -4912,9 +4919,9 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       return { year, monthIndex };
     }
     // Makes a new section (a person, a scheme) in the month the date falls in, under the kind's own block there.
-    async function moneyCreateSection({ property, name, date }) {
+    async function moneyCreateSection({ property, name, date, kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
-      const kind = mpState.kind;
+      if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
       const clean = ExpenseStore.safeKey(String(name || '').trim().replace(/\s+/g, ' '));
       if (!clean) return { error: 'Type a name first.' };
       const month = await moneyMonthFor(date);
@@ -4928,9 +4935,9 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     }
     // Adds an entry to a box: in the month its date falls in, in the section of the same name there (made if need be), in a subsection of its
     // own if one is named. `amount` is signed, in minor units: plus adds to the section (lent, borrowed, held, saved), minus takes from it.
-    async function moneyAddEntry({ key, date, description, amount, choice = '', typed = '' }) {
+    async function moneyAddEntry({ key, date, description, amount, choice = '', typed = '', kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
-      const kind = mpState.kind;
+      if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
       const cash = CLOSE_TEXT[kind].role;
       const at = key.indexOf('|');
       const property = key.slice(0, at);
@@ -4956,9 +4963,9 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       return { message: `Added “${description}” to ${name}.` };
     }
     // Adds a subsection to a box, in the section of the month it last has entries in (other months get it when an entry is added there).
-    async function moneyAddSubsection({ key, name }) {
+    async function moneyAddSubsection({ key, name, kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
-      const kind = mpState.kind;
+      if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
       const clean = ExpenseStore.safeKey(String(name || '').trim().replace(/\s+/g, ' '));
       if (!clean || clean === window.LedgerBlueprints.DIRECT_SUBSECTION) return { error: 'Type a name first.' };
       const box = moneyBoxByKey(kind, key);
@@ -4974,7 +4981,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       trackSave(store.saveMonthSections(year, monthIndex, box.property, sections));
       return { message: `Added the subsection “${clean}” to ${box.name}.` };
     }
-    function moneyEdit({ id, day, description, amount }) {
+    function moneyEdit({ id, day, description, amount, kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
       const item = transactions.find(row => row.id === id && !row.parentId);
       if (!item) return { error: 'That entry could not be found.' };
@@ -4983,16 +4990,16 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const date = dateFromForm({ day: { value: String(day) } }, item.date.slice(0, 7));
       if (!date) return { error: 'Enter a day within the month (0 for no date).' };
       // An explanation (written off, kept) has no direction: it stays above zero.
-      const cash = item.moneyRole ? item.moneyRole === CLOSE_TEXT[mpState.kind].role : true;
+      const cash = item.moneyRole ? item.moneyRole === CLOSE_TEXT[kind].role : true;
       Object.assign(item, { date, description, amount: cash ? amount : Math.abs(amount) });
       delete item.formula;
       saveTransactions();
       return { message: `Updated “${description}”.` };
     }
     // Renames a box in every month it has a section in (and the entries in them), unless the new name is already taken in one of those months.
-    async function moneyRename({ key, to }) {
+    async function moneyRename({ key, to, kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
-      const kind = mpState.kind;
+      if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
       const at = key.indexOf('|');
       const property = key.slice(0, at);
       const from = key.slice(at + 1);
@@ -5028,15 +5035,15 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       return { kind, key: `${entry.property}|${entry.section}` };
     }
     async function openMoneyPage(kind, { focus = '' } = {}) {
-      if (!MONEY_PAGES[kind]) return;
+      if (kind !== 'all' && !MONEY_PAGES[kind]) return;
       try { await store.ensureAllYears(); } catch (error) { return showToast('Could not load every year yet. Try again.'); }
       if (typeof closePeoplePage === 'function' && peoplePageOpen()) closePeoplePage({ fromHistory: true });
-      if (mpState.kind !== kind) Object.assign(mpState, { form: null, editing: '', adding: false, renaming: '' });
+      if (mpState.kind !== kind) Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
       Object.assign(mpState, { kind, open: true });
       document.querySelector('#ledger').hidden = true;
       moneyPageEl().hidden = false;
       markTopBar();
-      if (focus && moneyBoxByKey(kind, focus)?.settled) mpState.showSettled = true;
+      if (focus && kind !== 'all' && moneyBoxByKey(kind, focus)?.settled) mpState.showSettled = true;
       renderMoneyPage();
       const box = focus ? [...moneyPageEl().querySelectorAll('.mp-box')].find(node => node.dataset.mpKey === focus) : null;
       if (box) { box.scrollIntoView({ block: 'center' }); box.classList.add('is-pinged'); setTimeout(() => box.classList.remove('is-pinged'), 1600); } else window.scrollTo(0, 0);
@@ -5046,7 +5053,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       if (!moneyPageOpen()) return;
       mpState.open = false;
       moneyPageEl().hidden = true;
-      Object.assign(mpState, { form: null, editing: '', adding: false, renaming: '' });
+      Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
       document.querySelector('#ledger').hidden = false;
       markTopBar();
       if (!fromHistory && /^#money/.test(location.hash)) history.back();
@@ -5062,7 +5069,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       // Signed, in minor units: what was typed with its − or +.
       const parseAmount = text => { const parsed = ExpenseStore.readAmount(text); return parsed.error || parsed.empty ? NaN : Math.round(parsed.value * 100); };
       const shout = (form, message) => { const error = form.querySelector('.settings-error'); if (error) { error.textContent = message; error.hidden = false; } };
-      const done = async message => { Object.assign(mpState, { form: null, formSub: '', subFor: '', editing: '', adding: false, renaming: '' }); renderMoneyPage(); renderLedger(); showToast(message); };
+      const done = async message => { Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); renderMoneyPage(); renderLedger(); showToast(message); };
       page.addEventListener('click', async event => {
         // A date field opens its calendar wherever it is clicked, not only on its little icon.
         const dateField = event.target.closest('input[type="date"]');
@@ -5070,11 +5077,11 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         const act = event.target.closest('[data-mp-act]');
         closeMenu();
         if (act) {
-          const { mpAct, key, sub, id } = { mpAct: act.dataset.mpAct, key: act.dataset.key, sub: act.dataset.sub, id: act.dataset.id };
-          if (mpAct === 'entry') { Object.assign(mpState, { form: key, formSub: sub, subFor: '', editing: '' }); renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
-          if (mpAct === 'sub') { Object.assign(mpState, { subFor: key, form: null, formSub: '', editing: '' }); renderMoneyPage(); return page.querySelector('[data-mp-newsub] [name="name"]')?.focus(); }
-          if (mpAct === 'section') { Object.assign(mpState, { adding: true, form: null, formSub: '', subFor: '' }); renderMoneyPage(); return page.querySelector('.mp-new [name="name"]')?.focus(); }
-          if (mpAct === 'edit') { Object.assign(mpState, { editing: id, form: null, subFor: '' }); renderMoneyPage(); return page.querySelector('.mp-row-form [name="description"]')?.focus(); }
+          const { mpAct, key, sub, id, kind: actionKind } = { mpAct: act.dataset.mpAct, key: act.dataset.key, sub: act.dataset.sub, id: act.dataset.id, kind: act.dataset.kind || mpState.kind };
+          if (mpAct === 'entry') { Object.assign(mpState, { form: key, formSub: sub, formKind: actionKind, subFor: '', editing: '' }); renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
+          if (mpAct === 'sub') { Object.assign(mpState, { subFor: key, subKind: actionKind, form: null, formSub: '', editing: '' }); renderMoneyPage(); return page.querySelector('[data-mp-newsub] [name="name"]')?.focus(); }
+          if (mpAct === 'section') { Object.assign(mpState, { adding: true, addingKind: actionKind, form: null, formSub: '', subFor: '' }); renderMoneyPage(); return page.querySelector('.mp-new [name="name"]')?.focus(); }
+          if (mpAct === 'edit') { Object.assign(mpState, { editing: id, editingKind: actionKind, form: null, subFor: '' }); renderMoneyPage(); return page.querySelector('.mp-row-form [name="description"]')?.focus(); }
           if (mpAct === 'delete') {
             const item = transactions.find(row => row.id === id);
             if (!item) return;
@@ -5083,15 +5090,14 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           }
           return;
         }
-        const kind = event.target.closest('[data-mp-kind]');
+        const kind = event.target.closest('.mp-kinds [data-mp-kind]');
         if (kind) return openMoneyPage(kind.dataset.mpKind);
-        if (event.target.closest('#mp-new-btn')) { mpState.adding = !mpState.adding; renderMoneyPage(); return page.querySelector('.mp-new [name="name"]')?.focus(); }
         if (event.target.closest('#mp-settled-toggle')) { mpState.showSettled = !mpState.showSettled; return renderMoneyPage(); }
         const open = event.target.closest('[data-mp-form]');
-        if (open) { mpState.form = mpState.form === open.dataset.mpForm && !mpState.formSub ? null : open.dataset.mpForm; mpState.formSub = ''; mpState.subFor = ''; renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
+        if (open) { mpState.form = mpState.form === open.dataset.mpForm && !mpState.formSub ? null : open.dataset.mpForm; mpState.formKind = open.dataset.mpKind || mpState.kind; mpState.formSub = ''; mpState.subFor = ''; renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
         const rename = event.target.closest('[data-mp-rename-open]');
-        if (rename) { mpState.renaming = rename.dataset.mpRenameOpen; renderMoneyPage(); const field = page.querySelector('.pp-rename [name="name"]'); field?.focus(); return field?.select?.(); }
-        if (event.target.closest('[data-mp-cancel]')) { Object.assign(mpState, { form: null, formSub: '', subFor: '', editing: '', adding: false, renaming: '' }); return renderMoneyPage(); }
+        if (rename) { mpState.renaming = rename.dataset.mpRenameOpen; mpState.renamingKind = rename.closest?.('.mp-box')?.dataset.mpKind || mpState.kind; renderMoneyPage(); const field = page.querySelector('.pp-rename [name="name"]'); field?.focus(); return field?.select?.(); }
+        if (event.target.closest('[data-mp-cancel]')) { Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); return renderMoneyPage(); }
         const cancelWhere = event.target.closest('[data-where-cancel]');
         if (cancelWhere) { const form = cancelWhere.closest('form'); form.elements.newName.value = ''; form.elements.where.selectedIndex = 0; ppWhereChanged(form); return form.elements.where.focus(); }
         const del = event.target.closest('[data-mp-delete]');
@@ -5108,20 +5114,24 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       page.addEventListener('contextmenu', event => {
         if (isViewer || event.target.closest('input, select, textarea, form')) return;
         const boxEl = event.target.closest('.mp-box');
-        if (!boxEl) return;
+        const emptyArea = event.target.closest('#mp-boxes, #mp-empty, #mp-settled-boxes');
+        if (!boxEl && !emptyArea) return;
         event.preventDefault();
         const subEl = event.target.closest('[data-mp-sub]');
         const rowEl = event.target.closest('.mp-row');
-        const key = boxEl.dataset.mpKey;
+        const key = boxEl?.dataset.mpKey || '';
         const sub = subEl && subEl.dataset.mpSub !== window.LedgerBlueprints.DIRECT_SUBSECTION ? subEl.dataset.mpSub : '';
-        const item = (act, icon, label, extra = '') => `<button type="button" role="menuitem" data-mp-act="${act}" data-key="${escapeHtml(key)}" data-sub="${escapeHtml(sub)}"${extra}><i class="ti ti-${icon}" aria-hidden="true"></i><span>${escapeHtml(label)}</span></button>`;
+        const kind = boxEl?.dataset.mpKind || (mpState.kind === 'all' ? 'lent' : mpState.kind);
+        const item = (act, icon, label, extra = '') => `<button type="button" role="menuitem" data-mp-act="${act}" data-key="${escapeHtml(key)}" data-sub="${escapeHtml(sub)}" data-kind="${kind}"${extra}><i class="ti ti-${icon}" aria-hidden="true"></i><span>${escapeHtml(label)}</span></button>`;
         const el = menu();
-        el.innerHTML = [
-          item('entry', 'plus', sub ? `Add entry to ${sub}` : 'Add entry'), item('sub', 'folder-plus', 'Add subsection'), item('section', 'layout-list', 'Add section'),
+        el.innerHTML = boxEl ? [
+          item('entry', 'plus', sub ? `Add entry to ${sub}` : 'Add entry'),
+          item('sub', 'folder-plus', 'Add subsection'),
+          item('section', 'layout-list', 'Add section'),
           ...(rowEl ? [item('edit', 'pencil', 'Change this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`), item('delete', 'trash', 'Delete this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`)] : [])
-        ].join('');
-        el.style.left = `${Math.min(event.clientX || 0, (window.innerWidth || 1200) - 230)}px`;
-        el.style.top = `${event.clientY || 0}px`;
+        ].join('') : item('section', 'layout-list', 'Add section');
+        el.style.left = `${Math.max(8, Math.min(event.clientX || 0, (window.innerWidth || 1200) - 230))}px`;
+        el.style.top = `${Math.max(8, Math.min(event.clientY || 0, (window.innerHeight || 800) - 240))}px`;
         el.hidden = false;
       });
       // Enter goes to the next field of a one-line form, and saves from the last.
@@ -5148,26 +5158,28 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         const form = event.target;
         const fields = form.elements;
         if (form.matches('[data-mp-add]')) {
-          const outcome = await moneyAddEntry({ key: form.dataset.mpAdd, date: fields.date.value, description: fields.description.value.trim(), amount: parseAmount(fields.amount.value), choice: form.dataset.mpSub || '' });
+          const outcome = await moneyAddEntry({ key: form.dataset.mpAdd, date: fields.date.value, description: fields.description.value.trim(), amount: parseAmount(fields.amount.value), choice: form.dataset.mpSub || '', kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
         if (form.matches('[data-mp-newsub]')) {
-          const outcome = await moneyAddSubsection({ key: form.dataset.mpNewsub, name: fields.name.value });
+          const outcome = await moneyAddSubsection({ key: form.dataset.mpNewsub, name: fields.name.value, kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
         if (form.matches('[data-mp-new]')) {
-          const outcome = await moneyCreateSection({ property: fields.currency.value, name: fields.name.value, date: fields.date.value });
+          const kind = fields.kind?.value || mpState.addingKind || mpState.kind;
+          const outcome = await moneyCreateSection({ property: fields.currency.value, name: fields.name.value, date: fields.date.value, kind });
           if (outcome.error) return shout(form, outcome.error);
           await done(outcome.message);
           mpState.form = outcome.key;      // the box is there: its entry form opens, ready for the first entry
+          mpState.formKind = kind;
           return renderMoneyPage();
         }
         if (form.matches('[data-mp-edit]')) {
-          const outcome = moneyEdit({ id: form.dataset.mpEdit, day: fields.day.value, description: fields.description.value.trim(), amount: parseAmount(fields.amount.value) });
+          const outcome = moneyEdit({ id: form.dataset.mpEdit, day: fields.day.value, description: fields.description.value.trim(), amount: parseAmount(fields.amount.value), kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
         if (form.matches('[data-mp-rename]')) {
-          const outcome = await moneyRename({ key: form.dataset.mpRename, to: fields.name.value });
+          const outcome = await moneyRename({ key: form.dataset.mpRename, to: fields.name.value, kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
       });
@@ -5175,11 +5187,11 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       document.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || !moneyPageOpen() || document.querySelector('dialog[open]')) return;
         if (menu() && !menu().hidden) { closeMenu(); return; }
-        if (mpState.renaming) mpState.renaming = '';
-        else if (mpState.subFor) mpState.subFor = '';
-        else if (mpState.editing) mpState.editing = '';
-        else if (mpState.form) { mpState.form = null; mpState.formSub = ''; }
-        else if (mpState.adding) mpState.adding = false;
+        if (mpState.renaming) { mpState.renaming = ''; mpState.renamingKind = ''; }
+        else if (mpState.subFor) { mpState.subFor = ''; mpState.subKind = ''; }
+        else if (mpState.editing) { mpState.editing = ''; mpState.editingKind = ''; }
+        else if (mpState.form) { mpState.form = null; mpState.formSub = ''; mpState.formKind = ''; }
+        else if (mpState.adding) { mpState.adding = false; mpState.addingKind = ''; }
         else return;
         event.preventDefault();
         renderMoneyPage();
