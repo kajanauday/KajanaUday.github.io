@@ -3213,7 +3213,9 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
    a swipe or a drag moves it, and nothing is drawn over the figures. */
 .month-block.month-block.month-block .month-summary { scrollbar-width: none; -ms-overflow-style: none; }
 .month-block.month-block.month-block .month-summary::-webkit-scrollbar { display: none; width: 0; height: 0; }
-.ledger-topbar .header-actions { padding-right: 78px; }
+@media (min-width: 701px) {
+  .ledger-topbar .header-actions { padding-right: 78px; }
+}
 .currency-view-controller {
   position: absolute;
   z-index: 12;
