@@ -1937,7 +1937,11 @@ button.save-state:focus-visible { outline: 2px solid var(--brand); outline-offse
 /* ---- Closing an item: date and amount side by side ---- */
 .close-dialog { width: min(440px, calc(100% - 26px)); }
 .close-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
-.close-rest { margin-top: 10px; }
+.close-choice { display: grid; gap: 7px; margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 9px; }
+.close-choice legend { padding: 0 4px; color: var(--muted); font: 700 11px var(--sans); }
+.close-choice label { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); font: 500 12px var(--sans); }
+.close-choice input { accent-color: var(--accent); margin: 2px 0 0; }
+.close-name { margin-top: 10px; }
 .money-picker-dialog { width: min(560px, calc(100% - 26px)); }
 .money-picker-list { display: grid; gap: 14px; max-height: min(56vh, 480px); overflow: auto; margin-top: 12px; }
 .money-pick-group h3 { margin: 0 0 6px; color: var(--muted); font: 700 11px var(--sans); letter-spacing: .06em; text-transform: uppercase; }
@@ -2373,6 +2377,16 @@ details.shared-settle[open] > summary i { transform: rotate(90deg); }
 .money-tag.is-less { background: color-mix(in srgb, var(--mt) 9%, transparent); color: color-mix(in srgb, var(--mt) 78%, var(--ink)); }
 .money-tag.is-more { background: color-mix(in srgb, var(--mt) 26%, transparent); font-weight: 800; }
 .money-tag.is-first { border: 1px solid color-mix(in srgb, var(--mt) 45%, transparent); background: transparent; }
+.money-tag-status { margin-left: 5px; padding: 0 7px; border: 1px solid color-mix(in srgb, var(--income) 38%, transparent); border-radius: 99px; background: color-mix(in srgb, var(--income) 10%, transparent); color: var(--income); font: 700 10px/16px var(--sans); white-space: nowrap; vertical-align: middle; }
+.money-tag-status.is-partial { border-color: color-mix(in srgb, var(--mt) 38%, transparent); background: color-mix(in srgb, var(--mt) 9%, transparent); color: var(--mt); }
+.money-tag-status.is-borrowed { --mt: #db2777; }
+.money-tag-status.is-lent { --mt: #7c3aed; }
+.money-tag-status.is-hold { --mt: #64748b; }
+.money-tag-status.is-savings { --mt: #1d4ed8; }
+:root:not([data-theme="light"]) .money-tag-status.is-borrowed { --mt: #f472b6; }
+:root:not([data-theme="light"]) .money-tag-status.is-lent { --mt: #a78bfa; }
+:root:not([data-theme="light"]) .money-tag-status.is-hold { --mt: #94a3b8; }
+:root:not([data-theme="light"]) .money-tag-status.is-savings { --mt: #60a5fa; }
 .money-pick-source.is-link { display: grid; gap: 6px; text-align: left; }
 .money-pick-actions { display: flex; gap: 6px; }
 
@@ -3041,11 +3055,10 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .money-page[hidden], .mp-box[hidden] { display: none !important; }
 .mp-kinds button { display: inline-flex; align-items: center; gap: 5px; }
 .mp-kinds button i { font-size: 14px; }
-.pp-settled-toggle { display: flex; align-items: center; gap: 8px; width: fit-content; padding: 4px 2px; border: 0; background: transparent; color: var(--muted); font: 600 12.5px var(--sans, inherit); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
-.pp-settled-toggle i { transition: transform .15s; }
-.pp-settled-toggle[aria-expanded="true"] i { transform: rotate(90deg); }
-.pp-settled-toggle small { padding: 1px 8px; border-radius: 99px; background: var(--hover); font: 600 11px var(--mono); }
-.mp-box.is-settled { filter: saturate(.6); }
+.mp-box.is-settled { filter: none; }
+.mp-box.is-settled .pp-row { opacity: 1; }
+.mp-cleared-tag { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font: 600 9px/16px var(--sans, inherit); letter-spacing: .04em; vertical-align: middle; text-transform: uppercase; }
+.mp-box .pp-row { border-bottom: 0; }
 .mp-box .mp-form .pp-closes { margin: 0 2px; }
 .mp-row-form input[name="day"] { flex: 0 0 var(--pp-date, 60px); width: var(--pp-date, 60px); }
 .mp-row .pp-split { opacity: .6; }

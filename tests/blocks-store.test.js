@@ -133,6 +133,70 @@ test('money borrowed: not income; only interest paid is an expense, and what is 
   assert.equal(year.closing, 288000);
 });
 
+test('money source entries show their section-specific partial and completed status', async () => {
+  const kinds = [
+    ['borrowed', 'Borrowed', 'borrow'],
+    ['lent', 'Lent out', 'lend'],
+    ['hold', 'On hold', 'hold'],
+    ['savings', 'Savings', 'save']
+  ];
+  const sources = kinds.map(([kind, section, role], index) => ({
+    id: `source-${kind}`, property: 'JPY', date: `2026-08-${String(index + 1).padStart(2, '0')}`,
+    section, category: 'Original', type: 'net', description: `${kind} source`, amount: 100000,
+    moneyId: `money-${kind}`, moneyRole: role
+  }));
+  const updates = kinds.map(([kind, section, role], index) => ({
+    id: `update-${kind}`, property: 'JPY', date: `2026-10-${String(index + 1).padStart(2, '0')}`,
+    section, category: 'Updates', type: 'net', description: `${kind} update`, amount: index % 2 ? -100000 : -40000,
+    moneyId: `money-${kind}`, moneyRole: role,
+    moneyRef: { date: sources[index].date, description: sources[index].description, section, category: 'Original' }
+  }));
+  const sectionsFor = rows => ({
+    own: true,
+    sections: kinds.map(([kind, section, role]) => block(section, kind, {
+      ...(rows.some(row => row.section === section && row.category === 'Original') ? { Original: role } : {}),
+      ...(rows.some(row => row.section === section && row.category === 'Updates') ? { Updates: role } : {})
+    }))
+  });
+  const store = await storeWith({
+    '2026_August': ExpenseStore.monthDoc(sources),
+    '2026_October': ExpenseStore.monthDoc(updates)
+  }, {
+    '2026_August': { JPY: sectionsFor(sources) },
+    '2026_October': { JPY: sectionsFor(updates) }
+  });
+  const august = store.country(2026, 7, 'JPY');
+  kinds.forEach(([kind, section]) => {
+    const source = august.sections[section].categories.Original.entries[0];
+    assert.equal(source.moneyStatus, kind === 'lent' || kind === 'savings' ? 'settled' : 'partial');
+    assert.ok(source.moneyId);
+    assert.ok(source.description.includes(kind));
+  });
+});
+
+test('a linked section clears when its sources are returned from a different target section', async () => {
+  const source = {
+    id: 'held-source', property: 'JPY', date: '2026-08-01', section: 'UR HOUSE', category: 'Advance',
+    type: 'net', description: 'House deposit', amount: 282140, moneyId: 'held-house', moneyRole: 'hold'
+  };
+  const returned = {
+    id: 'held-return', property: 'JPY', date: '2026-10-01', section: 'October activity', category: 'Returned',
+    type: 'net', description: 'Deposit returned', amount: -282140, moneyId: 'held-house', moneyRole: 'hold',
+    moneyRef: { date: source.date, description: source.description, section: source.section, category: source.category }
+  };
+  const store = await storeWith({
+    '2026_August': ExpenseStore.monthDoc([source]),
+    '2026_October': ExpenseStore.monthDoc([returned])
+  }, {
+    '2026_August': { JPY: { own: true, sections: [{ ...block('UR HOUSE', 'hold', { Advance: 'hold' }), link: 'ur-house-link' }] } },
+    '2026_October': { JPY: { own: true, sections: [block('October activity', 'hold', { Returned: 'hold' })] } }
+  });
+  const section = store.country(2026, 7, 'JPY').sections['UR HOUSE'];
+  assert.equal(section._meta.outstanding, 0);
+  assert.equal(ExpenseStore.sectionState(section._meta).key, 'clear');
+  assert.equal(section.categories.Advance.entries[0].moneyStatus, 'settled');
+});
+
 test('money borrowed and fully repaid: the net clears to 0, but what was repaid still shows', async () => {
   const store = await storeWith(
     { '2026_June': { JPY: { net: [net('Loan', 'Received', 500000)] } }, '2026_August': { JPY: { net: [net('Loan', 'Repaid', -500000)] } } },
@@ -271,6 +335,25 @@ test('a partial repayment keeps a stable link to its original money entry when s
   assert.deepEqual(reloadedRepayment.moneyRef, {
     date: source.date, description: source.description, section: source.section, category: source.category
   });
+});
+
+test('a hold refund keeps its link to the matching Income entry after saving and reloading', () => {
+  const refund = {
+    id: 'hold-refund', property: 'JPY', date: '2026-07-14', section: 'Deposit', category: 'Direct entries',
+    type: 'net', description: 'Security deposit', amount: -125000, moneyId: 'hold-source', moneyRole: 'hold',
+    moneyRef: { date: '2026-06-02', description: 'Security deposit', section: 'Deposit', category: 'Direct entries' },
+    moneyFlowKey: 'hold-flow-1'
+  };
+  const income = {
+    id: 'hold-refund-income', property: 'JPY', date: '2026-07-14', section: 'Income', category: 'On hold',
+    type: 'income', description: 'Returned from hold: Security deposit', amount: 125000,
+    moneyFlowKey: 'hold-flow-1'
+  };
+  const doc = ExpenseStore.monthDoc([refund, income]);
+  const reloaded = ExpenseStore.flattenMonth('2026_July', { JPY: doc.JPY }, ['JPY']);
+
+  assert.equal(reloaded.find(item => item.type === 'net').moneyFlowKey, 'hold-flow-1');
+  assert.equal(reloaded.find(item => item.type === 'income').moneyFlowKey, 'hold-flow-1');
 });
 
 test('partial repayments across months reduce only their linked entry outstanding', () => {

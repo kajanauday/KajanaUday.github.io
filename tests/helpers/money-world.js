@@ -1,7 +1,7 @@
 // Shared by the money tests: the real functions of kajanauday.js for Borrowed / Lent out / On hold / Savings, run against an in-memory ledger
 // and stand-in page elements.
-// Borrowed / Lent out / On hold / Savings: making the section, listing what is open in "Touch assets or liabilities", and repaying (or adding to)
-// any entry by any amount. The real functions from kajanauday.js run against an in-memory ledger and stand-in page elements, so a mistake in
+// Borrowed / Lent out / On hold / Savings: Money-pane section creation, choosing historical originals from a scoped picker, and repaying (or adding to)
+// an amount. The real functions from kajanauday.js run against an in-memory ledger and stand-in page elements, so a mistake in
 // them (a reference error, a wrong sign, a copied subsection) fails here and not in the app.
 const fs = require('fs');
 const path = require('path');
@@ -31,7 +31,10 @@ function fakeDocument() {
   const els = new Map();
   const make = sel => {
     const el = { sel, textContent: '', innerHTML: '', hidden: false, dataset: {}, value: '', checked: false, listeners: {}, style: {}, setAttribute() {}, classList: { add() {}, remove() {} }, scrollIntoView() {}, showModal() { this.open = true; }, close() { this.open = false; }, focus() {}, addEventListener(type, fn) { this.listeners[type] = fn; }, querySelector: s => make(`${sel} ${s}`), querySelectorAll: () => [] };
-    if (sel === '#close-form') el.elements = { date: { value: '', focus() {} }, amount: { value: '', focus() {} }, rest: { checked: false }, label: { value: '', focus() {} } };
+    if (sel === '#close-form') el.elements = {
+      date: { value: '', focus() {} }, amount: { value: '', disabled: false, focus() {} },
+      paymentMode: { value: 'full' }, remainderTreatment: { value: 'carry' }, label: { value: '', focus() {} }
+    };
     return el;
   };
   return { els, addEventListener() {}, querySelectorAll: () => [], querySelector: sel => { if (!els.has(sel)) els.set(sel, make(sel)); return els.get(sel); } };
@@ -100,8 +103,11 @@ function world({ viewer = false } = {}) {
     ${constLine('realDateText')}
     ${constLine('moneyBoxByKey')}
     const sourceOfMoneyId = moneyId => transactions.find(item => !item.parentId && item.moneyId === moneyId && !item.moneyRef) || null;
-    ${['moneyBalance', 'linkLegacyMoneyItems', 'openCloseDialog', 'closeParts', 'writeMoney', 'saveClose', 'unlinkedMoneyBalance', 'openMoneyPicker', 'setupCloseDialog', 'addDirectEntry', 'startMoneyBlock', 'dateFromForm', 'ppWhereChanged', 'moneyDir', 'moneyDelta', 'moneyBoxes', 'moneyEntryFormHtml', 'moneySubFormHtml', 'moneyRowHtml', 'moneyBoxHtml', 'moneyNewPaneHtml', 'renderMoneyPage', 'moneySectionIn', 'moneyMonthFor', 'moneyCreateSection', 'moneyAddEntry', 'moneyAddSubsection', 'moneyEdit', 'moneyRename', 'moneyPageTarget', 'openMoneyPage', 'closeMoneyPage', 'openMoneyPageForEntry', 'setupMoneyPage'].map(fn).join('\n')}
-    globalThis.api = { mp: { setupMoneyPage, mpState, moneyBoxes, moneyBoxHtml, renderMoneyPage, moneyAddEntry, moneyAddSubsection, moneyCreateSection, moneyEdit, moneyRename, moneyPageTarget, openMoneyPage, closeMoneyPage, openMoneyPageForEntry, moneyNewPaneHtml, moneyEntryFormHtml }, openCloseDialog, saveClose, openMoneyPicker, setupCloseDialog, startMoneyBlock, moneyBalance, closeState, draft: () => ({ ledgerDraft, entryDraft, revealKey }) };
+    const clipboard = null;
+    const pasteFits = () => null;
+    const sortModes = {};
+    ${        ['moneyBalance', 'linkLegacyMoneyItems', 'syncHoldIncome', 'openCloseDialog', 'writeMoney', 'closeOpenTotal', 'saveClose', 'unlinkedMoneyBalance', 'openMoneyPicker', 'setupCloseDialog', 'addDirectEntry', 'stampMoneyLink', 'dateFromForm', 'saveEntryDraft', 'ppWhereChanged', 'moneyDir', 'moneyDelta', 'moneyBoxes', 'moneyEntryFormHtml', 'moneySubFormHtml', 'moneyRowHtml', 'moneyBoxHtml', 'moneyNewPaneHtml', 'renderMoneyPage', 'moneySectionIn', 'moneyMonthFor', 'moneyCreateSection', 'moneyAddEntry', 'moneyAddSubsection', 'moneyEdit', 'moneyRename', 'moneyPageTarget', 'openMoneyPage', 'closeMoneyPage', 'openMoneyPageForEntry', 'setupMoneyPage', 'moneyKindForLedgerSection', 'moneyKindForLedgerEntry', 'moneyKindForLedgerForm', 'menuActions'].map(fn).join('\n')}
+    globalThis.api = { mp: { setupMoneyPage, mpState, moneyBoxes, moneyBoxHtml, renderMoneyPage, moneyAddEntry, moneyAddSubsection, moneyCreateSection, moneyEdit, moneyRename, moneyPageTarget, openMoneyPage, closeMoneyPage, openMoneyPageForEntry, moneyNewPaneHtml, moneyEntryFormHtml }, openCloseDialog, saveClose, saveEntryDraft, openMoneyPicker, setupCloseDialog, moneyBalance, moneyKindForLedgerForm, menuActions, closeState, draft: () => ({ ledgerDraft, entryDraft, revealKey }) };
   `, context);
   const api = context.api;
   const money = {
@@ -119,10 +125,10 @@ function world({ viewer = false } = {}) {
       transactions.push(row);
       return row;
     },
-    // The whole path a person takes: open "Touch assets or liabilities" for a month, tick entries, press the button, enter an amount, save.
-    async touch({ kind, ids = [], how = 'less', month = '2026-10', date, amount, label = '', rest = false }) {
+    // The whole path a person takes: choose a Money-pane action, choose historical entries, enter an amount, save.
+    async touch({ kind, ids = [], how = 'less', month = '2026-10', date, amount, label = '', paymentMode = 'partial', remainderTreatment = 'carry', where = null, targetDate = '' }) {
       toasts.length = 0;
-      await api.openMoneyPicker(month, 'inr');
+      await api.openMoneyPicker(month, 'inr', { kind, how, where, targetDate });
       api.setupCloseDialog();
       const list = document.querySelector('#money-picker-list');
       const handler = list.listeners.click;
@@ -141,13 +147,19 @@ function world({ viewer = false } = {}) {
       await new Promise(resolve => setTimeout(resolve, 0));
       const form = document.querySelector('#close-form');
       if (!api.closeState.moneyId) return { opened: false, all };
+      const initialDialogState = {
+        paymentMode: form.elements.paymentMode.value,
+        amountDisabled: form.elements.amount.disabled,
+        remainderHidden: document.querySelector('#close-remainder-choice').hidden
+      };
       form.elements.date.value = date || `${month}-20`;
       form.elements.amount.value = String(amount);
       form.elements.label.value = label;
-      form.elements.rest.checked = rest;
+      form.elements.paymentMode.value = paymentMode;
+      form.elements.remainderTreatment.value = remainderTreatment;
       toasts.length = 0;
       await api.saveClose(form);
-      return { opened: true, error: document.querySelector('#close-error'), form };
+      return { opened: true, error: document.querySelector('#close-error'), form, initialDialogState };
     },
     // What is open on an original: its running balance once it has been touched, its own amount before that.
     balance: (row, kind, date = '2999-12-31') => (row.moneyId ? api.moneyBalance(row.moneyId, 'inr', kind, date) : Number(row.amount))

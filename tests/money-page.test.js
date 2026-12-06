@@ -105,20 +105,16 @@ for (const [kind, title, icon, role, firstDir, lessDir] of KINDS) {
   });
 }
 
-test('a box with nothing open is folded under Settled, which is hidden until opened', async () => {
+test('a cleared box stays in the list with an inline Cleared tag', async () => {
   const w = world();
   w.source('lent', { section: 'Done', description: 'Lent', amount: 50000, day: '01' });
   w.source('lent', { section: 'Done', description: 'Back', amount: -50000, day: '02' });
   w.source('lent', { section: 'Active', description: 'Lent', amount: 10000, day: '03' });
   await open(w, 'lent');
-  assert.ok(html(w, '#mp-boxes').includes('Active'));
-  assert.ok(!html(w, '#mp-boxes').includes('Done'));
-  assert.equal(w.document.querySelector('#mp-settled-count').textContent, '1');
-  assert.equal(w.document.querySelector('#mp-settled-boxes').hidden, true);
-  assert.equal(html(w, '#mp-settled-boxes'), '');
-  w.api.mp.mpState.showSettled = true;
-  w.api.mp.renderMoneyPage();
-  assert.ok(html(w, '#mp-settled-boxes').includes('Done'));
+  const page = html(w, '#mp-boxes');
+  assert.ok(page.includes('Active') && page.includes('Done'));
+  assert.match(page, /Done[\s\S]*?mp-cleared-tag">Cleared/);
+  assert.equal(w.api.mp.mpState.showSettled, undefined);
   // an entry added to a settled box makes it active again
   await w.api.mp.moneyAddEntry({ key: 'inr|Done', date: '2026-10-09', description: 'More', amount: 100 });
   w.api.mp.renderMoneyPage();
@@ -164,9 +160,8 @@ test('written-off and kept amounts reduce the balance but are neither colour', a
   assert.equal(ravi.balance, 0);
   assert.equal(ravi.out, 100000);
   assert.equal(ravi.inn, 60000);
-  w.api.mp.mpState.showSettled = true;
   w.api.mp.renderMoneyPage();
-  const page = html(w, '#mp-settled-boxes');
+  const page = html(w, '#mp-boxes');
   assert.ok(page.includes('Gave up') && page.includes('Written off'));
   const row = page.match(/class="pp-row mp-row ([^"]*)" data-mp-row="wo"/)[1];
   assert.ok(!/is-theirs|is-mine/.test(row), 'neither colour');
@@ -258,7 +253,7 @@ test('right-click offers Add entry, Add subsection and Add section (and Change /
   page.listeners.contextmenu(ev({ '.mp-box': { dataset: { mpKey: 'inr|Ravi', mpKind: 'lent' } }, '[data-mp-sub]': { dataset: { mpSub: 'Laptop' } } }));
   assert.ok(menu.innerHTML.includes('Add entry to Laptop'));
   // on the empty list, section creation remains available without an add button
-  page.listeners.contextmenu(ev({ '#mp-boxes, #mp-empty, #mp-settled-boxes': {} }));
+  page.listeners.contextmenu(ev({ '#mp-boxes, #mp-empty': {} }));
   assert.equal((menu.innerHTML.match(/data-mp-act=/g) || []).length, 1);
   assert.ok(menu.innerHTML.includes('Add section'));
   // typing in a field keeps the browser's own menu
@@ -345,7 +340,7 @@ test('renaming a box renames the section in every month, with its entries, unles
   assert.match((await w.api.mp.moneyRename({ key: 'inr|Asha', to: '  ' })).error, /name/i);
 });
 
-test('clicking any entry of the month opens the right page at its box, with Settled opened for a settled one', async () => {
+test('clicking any entry of the month opens the right page at its box, including cleared ones', async () => {
   const w = world();
   const a = w.source('borrowed', { section: 'Old loan', description: 'Took', amount: 50000 });
   const b = w.source('borrowed', { section: 'Old loan', description: 'Repaid', amount: -50000, day: '20' });
@@ -357,14 +352,14 @@ test('clicking any entry of the month opens the right page at its box, with Sett
   w.api.mp.mpState.kind = 'lent';
   await w.api.mp.openMoneyPageForEntry(b.id);
   assert.equal(w.api.mp.mpState.kind, 'borrowed');
-  assert.equal(w.api.mp.mpState.showSettled, true);
-  assert.ok(html(w, '#mp-settled-boxes').includes('Old loan'));
+  assert.equal(w.api.mp.mpState.showSettled, undefined);
+  assert.ok(html(w, '#mp-boxes').includes('Old loan'));
   w.toasts.length = 0;
   await w.api.mp.openMoneyPageForEntry('plain');
   assert.ok(w.toasts.some(text => /not part of/.test(text)));
 });
 
-test('the page\'s context menu and forms: tabs, new section, entry form, signed amount, save, rename, settled fold, cancel', async () => {
+test('the page\'s context menu and forms: tabs, new section, entry form, signed amount, save, rename, inline cleared status, cancel', async () => {
   const w = world();
   w.source('lent', { section: 'Ravi', description: 'Lent', amount: 80000 });
   await open(w, 'lent');
@@ -379,7 +374,7 @@ test('the page\'s context menu and forms: tabs, new section, entry form, signed 
   await page.listeners.click(ev({ '.mp-kinds [data-mp-kind]': { dataset: { mpKind: 'lent' } } }));
   // a new section via right-click menu, then its entry form opens
   await page.listeners.contextmenu({
-    target: { closest: selector => selector === '#mp-boxes, #mp-empty, #mp-settled-boxes' ? {} : null },
+    target: { closest: selector => selector === '#mp-boxes, #mp-empty' ? {} : null },
     preventDefault() {}, clientX: 20, clientY: 20
   });
   assert.ok(w.document.querySelector('#mp-menu').innerHTML.includes('Add section'));
@@ -410,13 +405,12 @@ test('the page\'s context menu and forms: tabs, new section, entry form, signed 
   assert.ok(html(w, '#mp-boxes').includes('data-mp-rename="inr|Asha"'));
   await page.listeners.submit({ preventDefault() {}, target: formOf('[data-mp-rename]', { mpRename: 'inr|Asha' }, { name: field('Asha K') }) });
   assert.ok(w.sections('2026-10').find(item => item.name === 'Asha K'));
-  // cancel and the settled fold
+  // cancel; cleared records remain in the same list
   await page.listeners.click(ev({ '[data-mp-form]': { dataset: { mpForm: 'inr|Ravi' } } }));
   assert.equal(w.api.mp.mpState.form, 'inr|Ravi');
   await page.listeners.click(ev({ '[data-mp-cancel]': {} }));
   assert.equal(w.api.mp.mpState.form, null);
-  await page.listeners.click(ev({ '#mp-settled-toggle': {} }));
-  assert.equal(w.api.mp.mpState.showSettled, true);
+  assert.equal(html(w, '#mp-boxes').includes('Cleared'), false);
   // deleting an entry through the edit form's trash
   w.api.mp.mpState.editing = row.id;
   await page.listeners.click(ev({ '[data-mp-delete]': { dataset: { mpDelete: row.id } } }));

@@ -122,11 +122,6 @@
     <div class="mp-menu" id="mp-menu" role="menu" hidden></div>
     <p class="pp-empty" id="mp-empty" hidden></p>
     <div class="ledger-panels pp-boxes" id="mp-boxes"></div>
-    <section class="pp-settled" id="mp-settled" hidden>
-      <hr class="pp-rule">
-      <button type="button" class="pp-settled-toggle" id="mp-settled-toggle" aria-expanded="false"><i class="ti ti-chevron-right" aria-hidden="true"></i> Settled <small id="mp-settled-count"></small></button>
-      <div class="ledger-panels pp-boxes" id="mp-settled-boxes" hidden></div>
-    </section>
   </main>
 
   <dialog class="modal day-dialog" id="day-dialog" aria-labelledby="day-title">
@@ -209,14 +204,24 @@
         <label class="date-pick-field"><span>Date it happened</span><input type="date" name="date" required></label>
         <label class="date-pick-field"><span id="close-amount-label">Amount</span><input name="amount" type="text" inputmode="text" autocomplete="off" placeholder="0.00"></label>
       </div>
+      <fieldset class="close-choice" id="close-payment-choice">
+        <legend>Payment amount</legend>
+        <label><input type="radio" name="paymentMode" value="full" checked> Full payment</label>
+        <label><input type="radio" name="paymentMode" value="partial"> Part payment</label>
+      </fieldset>
+      <fieldset class="close-choice close-remainder" id="close-remainder-choice" hidden>
+        <legend>What should happen to the remaining amount?</legend>
+        <label><input type="radio" name="remainderTreatment" value="carry" checked> Carry forward — keep it open</label>
+        <label><input type="radio" name="remainderTreatment" value="current"> <span id="close-current-label">Close it in this month</span></label>
+        <label><input type="radio" name="remainderTreatment" value="origin"> <span id="close-origin-label">Close it in the original month</span></label>
+      </fieldset>
       <label class="date-pick-field close-name"><span>Name of the entry</span><input name="label" type="text" maxlength="80" autocomplete="off"></label>
-      <label class="check-field close-rest" id="close-rest"><input type="checkbox" name="rest"><span id="close-rest-label"></span></label>
       <p class="settings-error" id="close-error" role="alert" hidden></p>
       <div class="modal-actions"><button type="button" class="quiet-button" data-close-dialog>Cancel</button><button type="submit" class="primary-button">Save</button></div>
     </form>
   </dialog>
   <dialog class="modal month-dialog money-picker-dialog" id="money-picker-dialog" aria-labelledby="money-picker-title">
-    <div class="modal-header"><div><p id="money-picker-where"></p><h2 id="money-picker-title">Touch an asset or liability</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Close"><i class="ti ti-x" aria-hidden="true"></i></button></div>
+    <div class="modal-header"><div><p id="money-picker-where"></p><h2 id="money-picker-title">Choose an amount</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Close"><i class="ti ti-x" aria-hidden="true"></i></button></div>
     <p class="shared-hint" id="money-picker-hint"></p>
     <div class="money-picker-list" id="money-picker-list"></div>
     <div class="modal-actions"><button type="button" class="quiet-button" data-close-dialog>Cancel</button></div>

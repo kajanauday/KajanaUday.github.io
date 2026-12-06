@@ -275,6 +275,7 @@
       const moneyLinkOf = row => ({
         ...(row.moneyId ? { moneyId: String(row.moneyId) } : {}),
         ...(row.moneyRole ? { moneyRole: String(row.moneyRole) } : {}),
+        ...(row.moneyFlowKey ? { moneyFlowKey: String(row.moneyFlowKey) } : {}),
         ...(row.moneyRef?.date && row.moneyRef?.description ? {
           moneyRef: {
             date: String(row.moneyRef.date),
@@ -1403,14 +1404,25 @@
       const sections = new Map(this.linkedSections(link, currency).map(({ year, monthIndex, section }) => [`${year}-${String(monthIndex + 1).padStart(2, '0')}|${section.name}`, section]));
       let total = 0;
       let positives = 0;
+      const sources = [];
+      const legacy = [];
       this.transactions.forEach(item => {
         if (item.parentId || item.eventId || item.property !== currency) return;
         const section = sections.get(`${item.date.slice(0, 7)}|${item.section}`);
         if (!section || (item.moneyRole || subsectionRole(section, item.category)) !== role) return;
         const amount = this.entryTotal(item.id);
-        total += amount;
-        if (amount > 0 && !item.moneyRef) positives += amount;
+        if (amount > 0 && !item.moneyRef) {
+          positives += amount;
+          if (item.moneyId) sources.push(item.moneyId);
+        }
+        if (!item.moneyId) legacy.push(amount);
       });
+      const ids = new Set(sources);
+      total = legacy.reduce((sum, amount) => sum + amount, 0)
+        + [...ids].reduce((sum, moneyId) => sum + linkedMoneyBalance(
+          moneyId, kind, this.transactions.filter(item => item.property === currency),
+          item => this.entryTotal(item.id), '9999-12-31', true
+        ), 0);
       return { total, positives };
     }
     yearHoldings(year, currency) {
@@ -2549,6 +2561,16 @@
     }
     buildEntry(item) {
       const subEntries = this.transactions.filter(t => t.parentId === item.id);
+      const moneyKind = item.moneyId && !item.moneyRef
+        ? Object.entries(MONEY_ACCOUNT_ROLES).find(([, role]) => role === item.moneyRole)?.[0]
+        : null;
+      const sourceAmount = moneyKind ? this.entryTotal(item.id) : 0;
+      const outstanding = moneyKind
+        ? linkedMoneyBalance(item.moneyId, moneyKind, this.transactions, row => this.entryTotal(row.id))
+        : 0;
+      const moneyStatus = sourceAmount > 0
+        ? outstanding <= 0 ? 'settled' : outstanding < sourceAmount ? 'partial' : ''
+        : '';
       return {
         id: item.id, date: item.date, description: item.description, place: item.place || '', amount: shareOf(item), formula: item.formula || null, tags: item.tags || [], about: item.about || '',
         split: item.split || null, alloc: item.alloc ? normalizeAlloc(item.alloc) : null,
@@ -2561,12 +2583,14 @@
         ...(item.moneyId ? {
           moneyId: String(item.moneyId),
           ...(item.moneyRole ? { moneyRole: String(item.moneyRole) } : {}),
+          ...(item.moneyFlowKey ? { moneyFlowKey: String(item.moneyFlowKey) } : {}),
           ...(item.moneyRef ? { moneyRef: {
             date: String(item.moneyRef.date), description: String(item.moneyRef.description),
             ...(item.moneyRef.section ? { section: String(item.moneyRef.section) } : {}),
             ...(item.moneyRef.category ? { category: String(item.moneyRef.category) } : {})
           } } : {})
         } : {}),
+        ...(moneyStatus ? { moneyStatus } : {}),
         section: item.section, category: item.category, type: item.type, property: item.property, eventId: item.eventId || null,
         _meta: { total: this.entryTotal(item.id), children: subEntries.length },
         subEntries: subEntries.map(sub => ({ id: sub.id, date: sub.date, description: sub.description, place: sub.place || '', amount: Number(sub.amount), formula: sub.formula || null, tags: sub.tags || [], flow: sub.flow || null, about: sub.about || '', groups: sub.groups || [], counted: sub.counted || null }))

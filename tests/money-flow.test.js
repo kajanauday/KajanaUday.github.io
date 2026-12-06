@@ -1,6 +1,6 @@
 // Run with: node --test tests/money-flow.test.js
-// Borrowed / Lent out / On hold / Savings: making the section, listing what is open in "Touch assets or liabilities", and repaying (or adding to)
-// any entry by any amount. The real functions from kajanauday.js run against an in-memory ledger (tests/helpers/money-world.js).
+// Borrowed / Lent out / On hold / Savings: Money-pane section creation, choosing historical originals from a scoped picker, and repaying (or adding to)
+// an amount. The real functions from kajanauday.js run against an in-memory ledger (tests/helpers/money-world.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { world } = require('./helpers/money-world.js');
@@ -9,26 +9,20 @@ const { ExpenseStore } = require('./helpers/money-world.js');
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 for (const [kind, title, role] of [['borrowed', 'Borrowed', 'borrow'], ['lent', 'Lent out', 'lend'], ['hold', 'On hold', 'hold'], ['savings', 'Savings', 'save']]) {
-  test(`${kind}: adding it creates just the "${title}" section and opens an entry form in it, with no name or subsection asked for`, () => {
+  test(`${kind}: adding it from Money creates just the "${title}" section`, async () => {
     const w = world();
-    w.api.startMoneyBlock('2026-10', 'inr', kind);
+    const result = await w.api.mp.moneyCreateSection({ property: 'inr', name: title, date: '2026-10-01', kind });
+    assert.ok(result.message);
     const [section] = w.sections('2026-10');
     assert.equal(section.name, title);
     assert.equal(section.kind, kind);
-    assert.deepEqual([...section.subsections], ['Direct entries']);          // its own entries: no subsection of the user's making
-    assert.equal(section.roles['Direct entries'], role);
-    const { ledgerDraft, entryDraft } = w.api.draft();
-    assert.equal(ledgerDraft, null, 'no name form');
-    assert.equal(entryDraft.section, title);
-    assert.equal(entryDraft.category, 'Direct entries');
+    assert.deepEqual([...section.subsections], []);
   });
 
-  test(`${kind}: adding a second time uses the same section instead of making another`, () => {
+  test(`${kind}: adding a second time in Money reuses the same section`, async () => {
     const w = world();
-    w.api.startMoneyBlock('2026-10', 'inr', kind);
-    const draft = w.api.draft();
-    assert.ok(draft.entryDraft);
-    w.api.startMoneyBlock('2026-10', 'inr', kind);   // a draft is open: it is refused, nothing is duplicated
+    await w.api.mp.moneyCreateSection({ property: 'inr', name: title, date: '2026-10-01', kind });
+    await w.api.mp.moneyCreateSection({ property: 'inr', name: title, date: '2026-10-01', kind });
     assert.equal(w.sections('2026-10').length, 1);
   });
 
@@ -53,6 +47,77 @@ for (const [kind, title, role] of [['borrowed', 'Borrowed', 'borrow'], ['lent', 
     assert.equal(w.balance(original, kind), 0);
   });
 }
+
+test('money sections, subsections and entries expose scoped amount actions while CRUD stays in Money', async () => {
+  const w = world();
+  const source = w.source('borrowed', { month: '2026-08' });
+  const note = { ...source, id: 'note-on-source', parentId: source.id, description: 'Payment note' };
+  w.transactions.push(note);
+  const common = { mKey: '2026-08', property: 'inr' };
+  const targets = [
+    { ...common, kind: 'section', section: 'Borrowed', kindOf: 'borrowed', label: 'Borrowed' },
+    { ...common, kind: 'subsection', section: 'Borrowed', category: 'Direct entries', kindOf: 'borrowed', label: 'Direct entries' },
+    { ...common, kind: 'entry', id: source.id, label: source.description },
+    { ...common, kind: 'note', id: note.id, parentId: source.id, label: note.description }
+  ];
+
+  for (const target of targets) {
+    const actions = w.api.menuActions(target, { addAt() {} });
+    assert.equal(actions.at(-1).label, 'Manage in Money');
+    assert.equal(actions.at(-1).read, true);
+    if (target.kind === 'note') {
+      assert.equal(actions.length, 1, 'notes only navigate to Money');
+      continue;
+    }
+    const manage = actions.find(action => action.label === 'Manage amount');
+    assert.ok(manage, `${target.kind} can manage the balance`);
+    assert.deepEqual([...manage.submenu.items.map(item => item.label)], [
+      'Add more to this borrowing', 'Repay borrowing', 'Create new borrowing entry'
+    ]);
+  }
+  assert.equal(w.api.moneyKindForLedgerForm({ dataset: { entryId: source.id } }), 'borrowed');
+  const subsectionMenu = w.api.menuActions(targets[1], { addAt() {} });
+  await subsectionMenu[0].submenu.items[2].run();
+  assert.equal(w.api.mp.mpState.form, 'inr|Borrowed');
+  assert.equal(w.api.mp.mpState.formSub, '');
+});
+
+test('creating a new item from a month target opens its Money box and subsection form', async () => {
+  const w = world();
+  w.source('hold', { section: 'Cash deposit', category: 'Rental', month: '2026-08' });
+  await w.api.mp.openMoneyPage('hold', {
+    focus: 'inr|Cash deposit',
+    add: { category: 'Rental' }
+  });
+  assert.equal(w.api.mp.mpState.form, 'inr|Cash deposit');
+  assert.equal(w.api.mp.mpState.formSub, 'Rental');
+  const rendered = w.api.mp.moneyBoxHtml(w.api.mp.moneyBoxes('hold')[0], 'hold');
+  assert.match(rendered, /data-mp-add="inr\|Cash deposit" data-mp-sub="Rental"/);
+});
+
+test('a hold refund is also posted as month income, and both movements stay in one Money box', async () => {
+  const w = world();
+  await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Cash deposit', date: '2026-08-01', kind: 'hold' });
+  const added = await w.api.mp.moneyAddEntry({
+    key: 'inr|Cash deposit', date: '2026-08-03', description: 'Security deposit', amount: 100000, kind: 'hold'
+  });
+  assert.ok(added.message);
+  const source = w.transactions.find(row => row.description === 'Security deposit');
+  const result = await w.touch({ kind: 'hold', ids: [source.id], amount: 400, month: '2026-10', paymentMode: 'partial' });
+  assert.ok(result.opened, w.toasts.join(' | '));
+  const income = w.transactions.find(row => row.type === 'income' && row.moneyFlowKey);
+  assert.ok(income, 'refund appears in the month Income module');
+  assert.equal(income.amount, 40000);
+  assert.equal(income.date, '2026-10-20');
+  const box = w.api.mp.moneyBoxes('hold').find(item => item.name === 'Cash deposit');
+  assert.equal(box.rows.length, 2, 'the held amount and return share one box/table');
+  assert.equal(box.out, 100000);
+  assert.equal(box.inn, 40000);
+  assert.equal(box.balance, 60000);
+  const table = w.api.mp.moneyBoxHtml(box, 'hold');
+  assert.equal((table.match(/class="pp-list"/g) || []).length, 1, 'one combined table');
+  assert.ok(table.includes('Security deposit') && table.includes('Got back'));
+});
 
 test('an amount can be anything from 1 up to what is open, on any one entry', async () => {
   const w = world();
@@ -96,6 +161,74 @@ test('entries in different sections of the same kind are listed and repaid separ
   assert.equal(written.section, 'Bank loan');
 });
 
+for (const [kind, role, otherKind] of [
+  ['borrowed', 'borrow', 'lent'], ['lent', 'lend', 'borrowed'], ['hold', 'hold', 'savings'], ['savings', 'save', 'hold']
+]) {
+  test(`${kind}: contextual actions are kind-scoped and write linked changes in the clicked subsection`, async () => {
+    const w = world();
+    const source = w.source(kind, { section: 'Original', amount: 100000, day: '10' });
+    w.source(otherKind, { section: 'Other kind', amount: 50000, day: '11' });
+    w.source(kind, { section: 'Later', amount: 20000, month: '2026-10', day: '25' });
+    const result = await w.touch({
+      kind, ids: [source.id], amount: 250, month: '2026-10', date: '2026-10-20',
+      where: { section: 'October activity', category: 'Repayments' }, targetDate: '2026-10-20'
+    });
+    assert.ok(result.opened);
+    const original = w.transactions.find(row => row.id === source.id);
+    const repayment = w.transactions.find(row => row.moneyId === original.moneyId && row.id !== source.id);
+    assert.equal(repayment.section, 'October activity');
+    assert.equal(repayment.category, 'Repayments');
+    assert.equal(repayment.amount, -25000);
+    assert.equal(repayment.moneyRole, role);
+    assert.deepEqual({ ...repayment.moneyRef }, {
+      date: source.date, description: source.description, section: source.section, category: source.category
+    });
+    const list = w.document.querySelector('#money-picker-list').innerHTML;
+    assert.ok(!list.includes('Other kind'), 'another money type is filtered out');
+    assert.ok(!list.includes('Later'), 'entries after the clicked date are filtered out');
+  });
+}
+
+test('creating a new source from a subsection preserves its original role without changing that subsection default', () => {
+  const w = world();
+  const section = {
+    name: 'Borrowed', type: 'net', kind: 'borrowed', subsections: ['Interest'],
+    roles: { Interest: 'charged' }, calc: ExpenseStore.defaultCalc('borrowed')
+  };
+  w.sections('2026-10').push(section);
+  const field = value => ({ value, toggleAttribute() {} });
+  w.api.saveEntryDraft({
+    dataset: { month: '2026-10', property: 'inr', section: 'Borrowed', type: 'net', category: 'Interest', moneyRole: 'borrow' },
+    elements: {
+      date: field('2026-10-15'), description: field('New principal'), place: field(''), amount: field('100')
+    }
+  });
+  const entry = w.transactions.find(row => row.description === 'New principal');
+  assert.equal(entry.moneyRole, 'borrow');
+  assert.equal(section.roles.Interest, 'charged');
+});
+
+test('adding more can reopen a cleared original and its automatically cleared destination section', async () => {
+  const w = world();
+  const source = w.source('borrowed', { section: 'Borrowed', amount: 100000, day: '10' });
+  await w.touch({ kind: 'borrowed', ids: [source.id], amount: 1000, month: '2026-09', date: '2026-09-20' });
+  assert.equal(w.balance(source, 'borrowed'), 0);
+  const destination = w.sections('2026-10');
+  destination.push({
+    name: 'Borrowed', type: 'net', kind: 'borrowed', closed: true, autoClosed: true,
+    closedOn: '2026-09-20', subsections: ['Direct entries'], roles: { 'Direct entries': 'borrow' },
+    calc: ExpenseStore.defaultCalc('borrowed')
+  });
+  const result = await w.touch({
+    kind: 'borrowed', ids: [source.id], how: 'more', amount: 50, month: '2026-10', date: '2026-10-20',
+    where: { section: 'Borrowed', category: 'Direct entries' }
+  });
+  assert.ok(result.opened);
+  assert.equal(w.balance(source, 'borrowed'), 5000);
+  assert.equal(destination[0].closed, undefined);
+  assert.equal(destination[0].autoClosed, undefined);
+});
+
 test('borrowing more adds to one entry, in the same section\'s own entries', async () => {
   const w = world();
   const a = w.source('borrowed', { category: 'CUPBOARDS', amount: 100000 });
@@ -117,27 +250,75 @@ test('"more" needs one entry when the section has several', async () => {
   assert.equal(w.balance(a, 'lent'), 10000);
 });
 
-test('what is not paid back can be written off (lent) or kept by them (hold), and closes the balance', async () => {
-  for (const [kind, partLabel, partRole] of [['lent', 'Written off', 'writeoff'], ['hold', 'Kept by them', 'kept']]) {
+test('a closed lent or held remainder clears the balance and is recorded as an expense', async () => {
+  for (const kind of ['lent', 'hold']) {
     const w = world();
     const a = w.source(kind, { amount: 100000 });
-    await w.touch({ kind, ids: [a.id], amount: 700, rest: true });
-    assert.equal(w.balance(a, kind), 0, kind);
-    const rest = w.transactions.find(row => row.moneyRole === partRole);
-    assert.ok(rest, `${kind}: the rest is recorded`);
-    assert.equal(rest.category, partLabel);
-    assert.equal(Math.abs(rest.amount), 30000);
+    await w.touch({ kind, ids: [a.id], amount: 700, remainderTreatment: 'current' });
+    assert.equal(w.balance(a, kind), 0);
+    const closed = w.transactions.find(row => row.moneyId === a.moneyId && row.amount === -30000);
+    assert.ok(closed, `${kind}: the outstanding balance is closed`);
+    const expense = w.transactions.find(row => row.type === 'expense');
+    assert.equal(expense.amount, 30000);
+    assert.equal(expense.category, 'Closed remainder');
   }
 });
 
-test('savings: a withdrawal is written as paid out, and the rest can be marked lost', async () => {
+test('a forgiven borrowing remainder closes the liability and counts as income', async () => {
+  const w = world();
+  const a = w.source('borrowed', { amount: 100000 });
+  await w.touch({ kind: 'borrowed', ids: [a.id], amount: 700, remainderTreatment: 'current' });
+  assert.equal(w.balance(a, 'borrowed'), 0);
+  const income = w.transactions.find(row => row.type === 'income');
+  assert.equal(income.amount, 30000);
+  assert.equal(income.category, 'Closed remainder');
+});
+
+test('a lost savings remainder closes the pot and is counted against income', async () => {
   const w = world();
   const a = w.source('savings', { amount: 100000 });
-  await w.touch({ kind: 'savings', ids: [a.id], amount: 300 });
-  assert.equal(w.balance(a, 'savings'), 70000);
-  const out = w.transactions.find(row => row.amount === -30000);
+  await w.touch({ kind: 'savings', ids: [a.id], amount: 300, remainderTreatment: 'current' });
+  assert.equal(w.balance(a, 'savings'), 0);
+  const out = w.transactions.find(row => row.amount === -70000 && row.type === 'net');
   assert.equal(out.moneyRole, 'save');
-  assert.equal(out.category, 'Direct entries');
+  const lost = w.transactions.find(row => row.type === 'income');
+  assert.equal(lost.amount, -70000);
+  assert.equal(lost.category, 'Closed remainder');
+});
+
+test('closing in the original month attributes the expense there without closing the balance before payment', async () => {
+  const w = world();
+  const a = w.source('lent', { amount: 100000, month: '2026-08' });
+  await w.touch({ kind: 'lent', ids: [a.id], amount: 700, date: '2026-10-20', month: '2026-10', remainderTreatment: 'origin' });
+  assert.equal(w.balance(a, 'lent', '2026-09-30'), 100000);
+  assert.equal(w.balance(a, 'lent', '2026-10-20'), 0);
+  const expense = w.transactions.find(row => row.type === 'expense');
+  assert.equal(expense.date, '2026-08-10');
+  assert.equal(expense.amount, 30000);
+});
+
+test('a multi-entry partial close allocates repayments and each remainder against its own source', async () => {
+  const w = world();
+  const a = w.source('lent', { description: 'First', amount: 100000, day: '01' });
+  const b = w.source('lent', { description: 'Second', amount: 50000, day: '02' });
+  await w.touch({ kind: 'lent', ids: [a.id, b.id], amount: 1200, remainderTreatment: 'current' });
+  assert.equal(w.balance(a, 'lent'), 0);
+  assert.equal(w.balance(b, 'lent'), 0);
+  const closingRows = w.transactions.filter(row => row.moneyId && row.amount === -30000);
+  assert.equal(closingRows.length, 1);
+  assert.equal(closingRows[0].moneyId, b.moneyId);
+  const expense = w.transactions.find(row => row.type === 'expense');
+  assert.equal(expense.amount, 30000);
+});
+
+test('full payment uses the selected sources’ entire open balance', async () => {
+  const w = world();
+  const a = w.source('borrowed', { amount: 100000 });
+  const b = w.source('borrowed', { amount: 50000, day: '11' });
+  const result = await w.touch({ kind: 'borrowed', ids: [a.id, b.id], amount: 0, paymentMode: 'full' });
+  assert.deepEqual(result.initialDialogState, { paymentMode: 'full', amountDisabled: true, remainderHidden: true });
+  assert.equal(w.balance(a, 'borrowed'), 0);
+  assert.equal(w.balance(b, 'borrowed'), 0);
 });
 
 test('a repayment cannot be dated before the original, and needs a real amount', async () => {
@@ -199,7 +380,8 @@ test('the open list shows the blocks in the order the month draws them, and an e
 
 test('a view-only sign-in cannot touch anything', async () => {
   const w = world({ viewer: true });
-  w.api.startMoneyBlock('2026-10', 'inr', 'borrowed');
+  const result = await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Borrowed', date: '2026-10-01', kind: 'borrowed' });
+  assert.equal(result.error, 'view only');
   assert.equal(w.sections('2026-10').length, 0);
   assert.ok(w.toasts.includes('view only'));
 });

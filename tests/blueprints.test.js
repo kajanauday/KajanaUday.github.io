@@ -85,3 +85,49 @@ test('a still-open borrow is shown as owed, not as repaid, even with repaidBorro
   assert.match(html, /title="Borrowed: 250" aria-label="Borrowed: 250">250<\/span>/);
   assert.doesNotMatch(html, /is-repaid/);
 });
+
+test('a context-created original can override its subsection default role for one entry', () => {
+  const html = globalThis.LedgerBlueprints.EntryForm(
+    { mKey: '2026-10', property: 'inr', type: 'net', category: 'Interest', sectionName: 'Borrowed', moneyRole: 'borrow' },
+    { esc: String }
+  );
+  assert.match(html, /data-money-role="borrow"/);
+});
+
+test('money source entries show the matching returned or repaid status beside their source tag', () => {
+  const statuses = [
+    ['borrowed', 'borrow', 'settled', 'Repaid'],
+    ['lent', 'lend', 'partial', 'Partly repaid'],
+    ['hold', 'hold', 'settled', 'Returned'],
+    ['savings', 'save', 'partial', 'Partly withdrawn']
+  ];
+  statuses.forEach(([kind, role, status, label]) => {
+    const html = globalThis.LedgerBlueprints.EntryRow({
+      id: `source-${kind}`, date: '2026-08-01', description: `${kind} source`, place: '',
+      amount: 100000, type: 'net', property: 'JPY', moneyRole: role, moneyStatus: status,
+      _meta: { total: 100000, children: 0 }, subEntries: []
+    }, { mKey: '2026-08', type: 'net', property: 'JPY', moneyKind: kind, moneyRole: role }, {
+      expandedEntries: new Set(), editDraft: null, subEntryDraftParentId: null
+    }, {
+      esc: String, fmt: amount => String(amount), dayLabel: String
+    });
+    assert.match(html, new RegExp(`money-tag-status is-${kind} is-${status}[^>]*>${label}<`));
+  });
+});
+
+test('a buffered amount is a read-only status in the month ledger', () => {
+  const previous = globalThis.ExpenseStore;
+  globalThis.ExpenseStore = { sectionState: () => ({ key: 'open', label: 'Open', title: 'Still open' }) };
+  try {
+    const html = globalThis.LedgerBlueprints.StateCapsule(
+      { kind: 'borrowed', buffered: true, bufferLeft: 2500 },
+      { esc: String, exact: amount => String(amount) },
+      { mKey: '2026-10', property: 'inr', section: 'Loan' }
+    );
+    assert.match(html, /<span class="ledger-state is-buffered"[^>]*>Buffered<\/span>/);
+    assert.doesNotMatch(html, /<button|data-lend-buffer|is-lendable/);
+  } finally {
+    if (previous === undefined) delete globalThis.ExpenseStore;
+    else globalThis.ExpenseStore = previous;
+  }
+});

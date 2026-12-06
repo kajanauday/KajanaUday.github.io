@@ -170,15 +170,11 @@
   // so it can never disagree with its entries.
   const StateCapsule = (meta, ctx, where = null) => {
     const state = store()?.sectionState ? store().sectionState(meta) : null;
-    // Borrowed money paid back beyond what was owed: the extra is a buffer. Click it to record it as lent (see lendBuffer);
-    // once lent, the label says how much, and what is paid beyond that is buffered again.
-    const canLend = meta?.kind === 'borrowed' && where && meta.bufferLeft > 0;
+    // Borrowed money paid back beyond what was owed: the extra is a buffer, shown here as status only.
     const lent = meta?.kind === 'borrowed' && meta.bufferLent > 0 && where
       ? `<span class="ledger-state is-buffered is-lent" title="Lent out of the extra you paid back; see the Lent section.">Lent buffered: ${ctx.exact(meta.bufferLent, where.property)}</span>` : '';
     const buffered = meta?.buffered
-      ? (canLend
-        ? `<button type="button" class="ledger-state is-buffered is-lendable" data-lend-buffer data-month="${ctx.esc(where.mKey)}" data-property="${ctx.esc(where.property)}" data-section="${ctx.esc(where.section)}" title="Paid more than was owed (${ctx.esc(ctx.exact(meta.bufferLeft, where.property))}). Click to record it as lent.">Buffered</button>`
-        : '<span class="ledger-state is-buffered" title="Paid more than was out. Only noted; nothing is done with it.">Buffered</span>')
+      ? `<span class="ledger-state is-buffered" title="Paid more than was owed; manage it in the Money pane.">Buffered</span>`
       : '';
     return state ? `<span class="ledger-state is-${state.key}" title="${ctx.esc(state.title)}">${ctx.esc(state.label)}</span>${lent}${buffered}` : '';
   };
@@ -208,8 +204,8 @@
     `<span class="ledger-entry-actions">${deleteAttrs ? DeleteButton(deleteAttrs) : ''}<button type="button" class="mini-btn" ${cancelAttr} aria-label="Cancel" title="Cancel"><i class="ti ti-x" aria-hidden="true"></i><span>Cancel</span></button><button type="submit" class="mini-btn is-save" aria-label="Save" title="Save"><i class="ti ti-check" aria-hidden="true"></i><span>Save</span></button></span>`;
   const DeleteButton = attrs =>
     `<button type="button" class="mini-btn is-delete" ${attrs} aria-label="Delete" title="Delete"><i class="ti ti-trash" aria-hidden="true"></i><span>Delete</span></button>`;
-  const EntryForm = ({ mKey, property, type, category, sectionName }, ctx) =>
-    `<form class="ledger-entry ledger-entry-form" data-ledger-form="entry" data-month="${mKey}" data-property="${property}" data-section="${ctx.esc(sectionName)}" data-type="${type}" data-category="${ctx.esc(category)}" novalidate>${dateField(mKey, isEventKey(mKey) ? ctx.today() : '')}<input class="ledger-entry-desc" name="description" enterkeyhint="next" maxlength="80" placeholder="Description"  aria-label="Description" autocomplete="off" required><input class="ledger-entry-place" name="place" enterkeyhint="next" maxlength="60" placeholder="Comment"  aria-label="Comment" autocomplete="off"><input name="amount" enterkeyhint="done" type="text" inputmode="text" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Amount or =formula"  aria-label="Amount" required>${FormActions('data-cancel-entry')}</form>`;
+  const EntryForm = ({ mKey, property, type, category, sectionName, moneyRole = '' }, ctx) =>
+    `<form class="ledger-entry ledger-entry-form" data-ledger-form="entry" data-month="${mKey}" data-property="${property}" data-section="${ctx.esc(sectionName)}" data-type="${type}" data-category="${ctx.esc(category)}"${moneyRole ? ` data-money-role="${ctx.esc(moneyRole)}"` : ''} novalidate>${dateField(mKey, isEventKey(mKey) ? ctx.today() : '')}<input class="ledger-entry-desc" name="description" enterkeyhint="next" maxlength="80" placeholder="Description"  aria-label="Description" autocomplete="off" required><input class="ledger-entry-place" name="place" enterkeyhint="next" maxlength="60" placeholder="Comment"  aria-label="Comment" autocomplete="off"><input name="amount" enterkeyhint="done" type="text" inputmode="text" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Amount or =formula"  aria-label="Amount" required>${FormActions('data-cancel-entry')}</form>`;
 
   const SubEntryForm = ({ mKey, parentId }, ctx) =>
     `<form class="ledger-entry ledger-entry-form" data-ledger-form="sub-entry" data-parent-id="${ctx.esc(parentId)}" novalidate>${dateField(mKey, '', { required: false })}<input class="ledger-entry-desc" name="description" enterkeyhint="next" maxlength="80" placeholder="Description"  aria-label="Description" autocomplete="off" required><input class="ledger-entry-place" name="place" enterkeyhint="next" maxlength="60" placeholder="Comment"  aria-label="Comment" autocomplete="off"><input name="amount" enterkeyhint="done" type="text" inputmode="text" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Amount or =formula"  aria-label="Amount">${FormActions('data-cancel-sub-entry')}</form>`;
@@ -387,13 +383,23 @@
     hold: { first: 'Held', less: 'Got back', more: 'Held more' },
     savings: { first: 'Saved', less: 'Withdrawn', more: 'Saving more' }
   };
+  const MONEY_STATUS_WORDS = {
+    borrowed: { settled: 'Repaid', partial: 'Partly repaid' },
+    lent: { settled: 'Repaid', partial: 'Partly repaid' },
+    hold: { settled: 'Returned', partial: 'Partly returned' },
+    savings: { settled: 'Withdrawn', partial: 'Partly withdrawn' }
+  };
   const MoneyTag = (entry, moneyKind, moneyRole, ctx) => {
     if (!moneyKind || (entry.moneyRole || moneyRole) !== MONEY_ROLE[moneyKind]) return '';
     const total = Number(entry._meta?.total) || 0;
     if (!total) return '';
     const part = total < 0 ? 'less' : entry.moneyRef ? 'more' : 'first';
     const words = MONEY_WORDS[moneyKind];
-    return `<span class="money-tag is-${moneyKind} is-${part}" data-money-pane data-entry-id="${ctx.esc(entry.id)}" title="${ctx.esc(`${part === 'less' ? 'Takes from the balance' : part === 'more' ? 'Adds to the balance' : 'The original amount'} — click to manage it`)}">${ctx.esc(words[part])}</span>`;
+    const status = entry.moneyStatus ? MONEY_STATUS_WORDS[moneyKind]?.[entry.moneyStatus] : '';
+    const statusTag = status
+      ? `<span class="money-tag-status is-${moneyKind} is-${entry.moneyStatus}" title="${ctx.esc(`${status} status for this ${moneyKind} entry`)}">${ctx.esc(status)}</span>`
+      : '';
+    return `<span class="money-tag is-${moneyKind} is-${part}" data-money-pane data-entry-id="${ctx.esc(entry.id)}" title="${ctx.esc(`${part === 'less' ? 'Takes from the balance' : part === 'more' ? 'Adds to the balance' : 'The original amount'} — click to manage it`)}">${ctx.esc(words[part])}</span>${statusTag}`;
   };
   const isRepay = entry => String(entry.cleared?.id || '').startsWith('rp:');
   // An entry the buffer settled by itself: the label, with what it took and a pointer to the settle pane in its tooltip.
@@ -469,7 +475,7 @@
   // In the year card a subsection lists its months, newest first: each month's name, how many entries and what they came
   // to, closed until clicked, like a section or a subsection. Opened, it shows that month's entries as in the month, and a
   // link that opens the month itself there. A month holding an entry or note being edited stays open.
-  const YearEntries = (key, name, category, { mKey, type, property }, state, ctx) => {
+  const YearEntries = (key, name, category, { mKey, type, property, kind = null, moneyRole = '' }, state, ctx) => {
     const year = mKey.slice(3);
     const editing = state.editDraft && ['entry', 'note'].includes(state.editDraft.kind) ? state.editDraft.id : null;
     const byMonth = [...category._meta.months].sort((a, b) => b.month - a.month);
@@ -478,7 +484,7 @@
       const monthName = global.ExpenseStore.MONTH_NAMES[month];
       const open = Boolean(editing) && own.some(entry => entry.id === editing || entry.subEntries.some(sub => sub.id === editing));
       const jump = `<button type="button" class="ledger-month-jump" data-year-jump="${year}-${String(month + 1).padStart(2, '0')}" data-property="${property}" data-category="${ctx.esc(name)}" title="Open ${ctx.esc(monthName)} ${year} at ${ctx.esc(name)}"><i class="ti ti-external-link" aria-hidden="true"></i>Open ${ctx.esc(monthName)} ${year}</button>`;
-      return `<details class="ledger-year-month" data-key="${ctx.esc(key)}|m${month}"${open ? ' open' : ''}><summary class="ledger-month-from"><i class="ti ti-chevron-right" aria-hidden="true"></i><span class="ledger-month-name">${ctx.esc(monthName)}</span><small>${count} ${count === 1 ? 'entry' : 'entries'}</small><strong${type === 'net' ? ` class="${toneOf(type, total)}"` : ''}>${amountText(type, total, property, ctx)}</strong></summary><div class="ledger-year-month-body">${jump}${own.map(entry => EntryRow(entry, { mKey, type, property }, state, ctx)).join('')}</div></details>`;
+      return `<details class="ledger-year-month" data-key="${ctx.esc(key)}|m${month}"${open ? ' open' : ''}><summary class="ledger-month-from"><i class="ti ti-chevron-right" aria-hidden="true"></i><span class="ledger-month-name">${ctx.esc(monthName)}</span><small>${count} ${count === 1 ? 'entry' : 'entries'}</small><strong${type === 'net' ? ` class="${toneOf(type, total)}"` : ''}>${amountText(type, total, property, ctx)}</strong></summary><div class="ledger-year-month-body">${jump}${own.map(entry => EntryRow(entry, { mKey, type, property, moneyKind: MONEY_KINDS.includes(kind) ? kind : null, moneyRole }, state, ctx)).join('')}</div></details>`;
     }).join('');
   };
 
@@ -519,7 +525,7 @@
     const order = inYear ? null : state.sortModes?.[key] || null;
     // Every entry shared: the subsection wears the label. Only some: those entries wear it, and the subsection does not.
     const allShared = category.entries.length > 0 && category.entries.every(isShared);
-    const entries = inYear ? YearEntries(key, name, category, { mKey, type, property }, state, ctx) : [...category.entries]
+    const entries = inYear ? YearEntries(key, name, category, { mKey, type, property, kind, moneyRole: purpose?.role || '' }, state, ctx) : [...category.entries]
       .sort(byEntries[order] || undatedFirst(byDateDesc))
       .map(entry => EntryRow(entry, { mKey, type, property, order, showShared: !allShared, moneyKind: MONEY_KINDS.includes(kind) ? kind : null, moneyRole: purpose?.role || '' }, state, ctx))
       .join('');
@@ -535,13 +541,13 @@
     }
     if (name === DIRECT_SUBSECTION && !inYear && !eventId) {
       const direct = entryDraftMatches(state.entryDraft, { mKey, property, sectionName, name });
-      return `<div class="ledger-cat is-direct" data-key="${ctx.esc(key)}" data-section="${ctx.esc(sectionName)}" data-category="${ctx.esc(name)}"><div class="ledger-entries">${direct ? EntryForm({ mKey, property, type, category: name, sectionName }, ctx) : ''}${entries}</div></div>`;
+      return `<div class="ledger-cat is-direct" data-key="${ctx.esc(key)}" data-section="${ctx.esc(sectionName)}" data-category="${ctx.esc(name)}"><div class="ledger-entries">${direct ? EntryForm({ mKey, property, type, category: name, sectionName, moneyRole: state.entryDraft.moneyRole }, ctx) : ''}${entries}</div></div>`;
     }
     // A subsection with nothing under it shows no arrow, so the arrow always means there is something to open.
     // An event's subsection shown inside a month is read-only there (data-event-id); it is edited in the event.
     const eventAttr = eventId ? ` data-event-id="${ctx.esc(eventId)}" title="From the event ${ctx.esc(sectionName.replace(/^★ /, ''))}; edit it in Events"` : '';
     const eventTag = eventId ? `<small class="ledger-cat-event"><i class="ti ti-star-filled" aria-hidden="true"></i>${ctx.esc(sectionName.replace(/^★ /, ''))}</small>` : '';
-    return plainInSummaries(`<details class="ledger-cat${category.entries.length || draftHere ? '' : ' is-empty'}${eventId ? ' is-event-cat' : ''}" data-key="${ctx.esc(key)}" data-section="${ctx.esc(sectionName)}" data-category="${ctx.esc(name)}"${sortable ? ' data-sortable' : ''}${eventAttr}><summary><i class="ti ti-chevron-right" aria-hidden="true"></i><span class="ledger-cat-title"><span class="ledger-cat-name">${ctx.esc(kind === 'settlement' ? plainName(name) : name)}</span>${allShared ? SharedFlag(category.entries, ctx) : ''}${AboutTags(about, { kind: 'subsection', mKey, property, type, section: sectionName, category: name }, ctx)}${GroupMark(groups, ctx)}${inYear ? MonthsUsed(category._meta.months.length) : ''}${PurposeMark(purpose, kind, property, ctx)}${eventTag}${sortable && order ? SortHint(order, ctx) : ''}</span>${allRepay(category.entries) ? RepayChip(category.entries, property, ctx) : ''}${share === null ? '' : `<span class="ledger-share" title="Share of its section">${share}%</span>`}${allRepay(category.entries) ? `<strong class="repay-amt" title="Nothing counted here: these are repayments">·</strong>` : `<strong${type === 'net' ? ` class="${toneOf(type, category._meta.total)}"` : ''}>${amountText(type, category._meta.total, property, ctx)}</strong>`}</summary><div class="ledger-entries">${draftHere ? EntryForm({ mKey, property, type, category: name, sectionName }, ctx) : ''}${entries}</div></details>`);
+    return plainInSummaries(`<details class="ledger-cat${category.entries.length || draftHere ? '' : ' is-empty'}${eventId ? ' is-event-cat' : ''}" data-key="${ctx.esc(key)}" data-section="${ctx.esc(sectionName)}" data-category="${ctx.esc(name)}"${sortable ? ' data-sortable' : ''}${eventAttr}><summary><i class="ti ti-chevron-right" aria-hidden="true"></i><span class="ledger-cat-title"><span class="ledger-cat-name">${ctx.esc(kind === 'settlement' ? plainName(name) : name)}</span>${allShared ? SharedFlag(category.entries, ctx) : ''}${AboutTags(about, { kind: 'subsection', mKey, property, type, section: sectionName, category: name }, ctx)}${GroupMark(groups, ctx)}${inYear ? MonthsUsed(category._meta.months.length) : ''}${PurposeMark(purpose, kind, property, ctx)}${eventTag}${sortable && order ? SortHint(order, ctx) : ''}</span>${allRepay(category.entries) ? RepayChip(category.entries, property, ctx) : ''}${share === null ? '' : `<span class="ledger-share" title="Share of its section">${share}%</span>`}${allRepay(category.entries) ? `<strong class="repay-amt" title="Nothing counted here: these are repayments">·</strong>` : `<strong${type === 'net' ? ` class="${toneOf(type, category._meta.total)}"` : ''}>${amountText(type, category._meta.total, property, ctx)}</strong>`}</summary><div class="ledger-entries">${draftHere ? EntryForm({ mKey, property, type, category: name, sectionName, moneyRole: state.entryDraft.moneyRole }, ctx) : ''}${entries}</div></details>`);
   };
 
   // Level 3: Income / Expenses block. Merges every configured section of that type and shows the categories that
