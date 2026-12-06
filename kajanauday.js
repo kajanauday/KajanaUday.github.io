@@ -5997,6 +5997,28 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       showToast(`Payment saved. ${left === 0 ? 'All square: moved to Settled.' : left > 0 ? `${name} still owes you ${sharedMoney(left, property)}.` : `You still owe ${name} ${sharedMoney(-left, property)}.`}`);
     }
     document.addEventListener('click', event => { if (event.target.closest('#trash-button')) openTrashDialog(); });
+    {
+      const wrapper = document.querySelector('.header-utility');
+      const button = document.querySelector('#utility-menu-button');
+      const setOpen = open => {
+        if (!wrapper || !button) return;
+        wrapper.classList.toggle('is-open', open);
+        button.setAttribute('aria-expanded', String(open));
+      };
+      document.addEventListener('click', event => {
+        if (event.target.closest('#utility-menu-button')) return setOpen(!wrapper.classList.contains('is-open'));
+        if (event.target.closest('#header-utility-menu')) {
+          if (event.target.closest('button')) setOpen(false);
+          return;
+        }
+        setOpen(false);
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !wrapper?.classList.contains('is-open')) return;
+        setOpen(false);
+        button.focus();
+      });
+    }
     // The key: an icon in the top bar with the other tools; it opens a small panel under it and closes on a click elsewhere or Escape.
     {
       const setKey = open => {

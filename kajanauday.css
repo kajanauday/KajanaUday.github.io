@@ -103,6 +103,18 @@
     .brand-mark { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; background: var(--gold-gradient); color: var(--on-brand); font-size: 15px; box-shadow: 0 4px 14px rgba(212, 175, 55, .25); }
     .brand-word span { color: var(--brand); }
     .header-actions { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+    .nav-side, .header-utility, .header-utility-menu { display: contents; }
+    .header-utility-toggle { display: none; }
+    .nav-label, .header-utility-menu .icon-button > span { display: none; }
+    #month-button { order: 1; }
+    #people-button { order: 2; }
+    #money-button { order: 3; }
+    #groups-button { order: 4; }
+    #search-button { order: 5; }
+    #trash-button { order: 6; }
+    #theme-button { order: 7; }
+    #key-button { order: 8; }
+    #logout-button { order: 9; }
     .save-state { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
     .save-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--income); box-shadow: 0 0 8px rgba(94, 234, 176, .6); }
     .icon-button { width: 33px; height: 33px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); cursor: pointer; font-size: 15px; }
@@ -3073,18 +3085,125 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .mp-menu button:hover, .mp-menu button:focus-visible { background: var(--hover); outline: 0; }
 .mp-menu i { color: var(--muted); font-size: 15px; }
 
-/* ---- Phone top bar (up to 700px) ----
-   Two rows, so nothing sits over the name: the full name on the first row, and the page buttons on the second, with the
-   usual 8px between them. The buttons shrink so that all of them fit the width. */
+/* ---- Phone navigation (up to 700px) ---- */
 @media (max-width: 700px) {
-  .ledger-topbar { height: auto; padding: 9px 12px 8px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand" "actions"; row-gap: 8px; }
+  body[data-page="months"] { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  /* A backdrop filter makes fixed descendants position against this header instead of the viewport.
+     Disable it here so the navigation bar's bottom anchoring works on mobile browsers. */
+  .ledger-topbar { height: 52px; padding: 7px 14px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand"; row-gap: 0; backdrop-filter: none; }
   .ledger-topbar > .brand-group { grid-area: brand; min-width: 0; }
   .ledger-topbar > div:not(.brand-group):not(.header-actions) { display: none; }
   .ledger-topbar .brand-word, .ledger-topbar .brand-word span { display: inline; font-size: 15px; letter-spacing: .01em; }
-  /* The row scales as one piece: nine square buttons and eight gaps, a gap always a quarter of a button (9 + 8 x 0.25 = 11
-     parts), so narrowing the screen shrinks the buttons and the gaps together. It stops growing at 374px (34px buttons). */
-  .ledger-topbar .header-actions { grid-area: actions; grid-column: auto; width: min(100%, 374px); gap: 0 2.2727%; display: flex; justify-content: flex-start; }
-  .ledger-topbar .icon-button { flex: 0 0 9.0909%; width: 9.0909%; height: auto; aspect-ratio: 1; }
+  .ledger-topbar .header-actions {
+    position: fixed;
+    z-index: 50;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    grid-column: auto;
+    width: 100%;
+    height: calc(62px + env(safe-area-inset-bottom));
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 0;
+    padding: 4px 5px calc(4px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--topbar-bg);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 -6px 22px rgba(0, 0, 0, .16);
+  }
+  .ledger-topbar .nav-side,
+  .ledger-topbar .header-utility { display: contents; }
+  .ledger-topbar #groups-button { order: 1; }
+  .ledger-topbar #people-button { order: 2; }
+  .ledger-topbar #month-button { order: 3; }
+  .ledger-topbar #money-button { order: 4; }
+  .ledger-topbar #search-button { order: 5; }
+  .ledger-topbar #utility-menu-button { order: 6; }
+  .ledger-topbar #groups-button,
+  .ledger-topbar #people-button,
+  .ledger-topbar #month-button,
+  .ledger-topbar #money-button,
+  .ledger-topbar #search-button,
+  .ledger-topbar #utility-menu-button {
+    order: 0;
+    grid-row: 1;
+    width: 100%;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 3px 1px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    font-size: 18px;
+    aspect-ratio: auto;
+  }
+  .ledger-topbar #groups-button { grid-column: 1; }
+  .ledger-topbar #people-button { grid-column: 2; }
+  .ledger-topbar #month-button { grid-column: 3; }
+  .ledger-topbar #money-button { grid-column: 4; }
+  .ledger-topbar #search-button { grid-column: 5; }
+  .ledger-topbar #utility-menu-button { grid-column: 6; }
+  .ledger-topbar #groups-button .nav-label,
+  .ledger-topbar #people-button .nav-label,
+  .ledger-topbar #month-button .nav-label,
+  .ledger-topbar #money-button .nav-label,
+  .ledger-topbar #search-button .nav-label,
+  .ledger-topbar #utility-menu-button .nav-label {
+    display: block;
+    color: inherit;
+    font: 500 9px/1.1 var(--sans);
+    white-space: nowrap;
+  }
+  .ledger-topbar #month-button[aria-pressed="true"] { background: transparent; color: var(--brand); }
+  .header-utility { min-width: 0; }
+  .header-utility-menu {
+    position: fixed;
+    right: 5px;
+    bottom: calc(70px + env(safe-area-inset-bottom));
+    z-index: 60;
+    width: min(220px, calc(100vw - 20px));
+    display: none;
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: var(--surface-raised, var(--surface));
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  }
+  .header-utility.is-open .header-utility-menu { display: flex; }
+  .header-utility-menu .icon-button {
+    width: 100%;
+    height: 40px;
+    min-height: 40px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 11px;
+    padding: 0 11px;
+    border: 0;
+    background: transparent;
+    font-size: 15px;
+    aspect-ratio: auto;
+  }
+  .header-utility-menu .icon-button > span { display: inline; font: 500 13px var(--sans); }
+  .header-utility-menu { right: 5px; }
+  .legend-pop { top: auto; right: 10px; bottom: calc(70px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 90px - env(safe-area-inset-bottom)); }
+  .group-tray { bottom: calc(72px + env(safe-area-inset-bottom)); }
 }
 
 /* The month summary (INR / JPY sums) still scrolls sideways when it is wider than the screen, but without the scrollbar:
