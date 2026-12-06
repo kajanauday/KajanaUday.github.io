@@ -32,6 +32,13 @@
       return B().CurrencyPanel(this.store.country(year, monthIndex, currency), { year, monthIndex }, state, this.ctx);
     }
 
+    visibleCurrencies(currencies, state) {
+      const view = state.currencyView || 'both';
+      return view === 'both'
+        ? currencies
+        : currencies.filter(currency => String(this.ctx.regions[currency]?.code || currency).toUpperCase() === view);
+    }
+
     // The currencies whose panels an open month (or event) shows: those chosen from its summary, else all of them.
     shownCurrencies(mKey, currencies, state) {
       const chosen = state.monthCurrencies?.[mKey] || [];
@@ -48,13 +55,13 @@
       // An upcoming month with entries (planned income or expenses) shows its figures like any month, so the future can
       // be planned; one with nothing in it shows when it starts.
       const planned = rows.some(row => row.entries || row.income || row.expense || row.saved || row.held || row.lent || row.borrowed);
-      return B().MonthSummary(rows, { isFuture: isFuture && !planned, daysAway, slots: this.store.currencyKeys(), ...options }, this.ctx);
+      return B().MonthSummary(rows, { isFuture: isFuture && !planned, daysAway, slots: options.slots || this.store.currencyKeys(), ...options }, this.ctx);
     }
 
     monthBlock(year, monthIndex, state) {
       const today = new Date();
       const mKey = this.ctx.keyOf(year, monthIndex);
-      const currencies = this.store.monthCurrencies(year, monthIndex);
+      const currencies = this.visibleCurrencies(this.store.monthCurrencies(year, monthIndex), state);
       const open = state.expandedMonths.has(mKey);
       const isFuture = new Date(year, monthIndex, 1) > today;
       const shown = this.shownCurrencies(mKey, currencies, state);
@@ -74,7 +81,11 @@
         isNow: year === today.getFullYear() && monthIndex === today.getMonth(),
         isFuture,
         isEmpty: !isFuture && !this.store.monthNode(year, monthIndex)?.metadata.entries,
-        summaryHtml: this.monthSummary(year, monthIndex, currencies, isFuture, { mKey, shown: open ? shown : null }),
+        summaryHtml: this.monthSummary(year, monthIndex, currencies, isFuture, {
+          mKey,
+          shown: open ? shown : null,
+          slots: this.visibleCurrencies(this.store.currencyKeys(), state)
+        }),
         panelsHtml,
         single: currencies.length <= 1
       });
@@ -84,7 +95,7 @@
     // and its entries (dated anywhere) inside. Its key "ev:<id>" makes every gesture act on the event instead of a month.
     eventBlock(event, year, state) {
       const mKey = `ev:${event.id}`;
-      const currencies = this.store.eventCurrencies(event.id);
+      const currencies = this.visibleCurrencies(this.store.eventCurrencies(event.id), state);
       currencies.forEach(currency => this.store.ownEventSections(event.id, currency));
       const open = state.expandedMonths.has(mKey);
       const countries = currencies.map(currency => this.store.eventCountry(event.id, currency));
@@ -97,7 +108,7 @@
         open,
         isEvent: true,
         isEmpty: !this.store.eventItems(event.id).length,
-        summaryHtml: B().MonthSummary(countries.map(country => ({ property: country._meta.id, income: country._meta.income, expense: country._meta.expense, balance: country._meta.closing })), { isFuture: false, mKey, shown: open ? shown : null, slots: this.store.currencyKeys() }, this.ctx),
+        summaryHtml: B().MonthSummary(countries.map(country => ({ property: country._meta.id, income: country._meta.income, expense: country._meta.expense, balance: country._meta.closing })), { isFuture: false, mKey, shown: open ? shown : null, slots: this.visibleCurrencies(this.store.currencyKeys(), state) }, this.ctx),
         panelsHtml: open ? countries.filter(country => shown.includes(country._meta.id)).map(country => B().CurrencyPanel(country, { mKey }, state, this.ctx)).join('') : '',
         single: currencies.length <= 1
       });
@@ -116,7 +127,7 @@
     // the year's totals; once opened it loads every month of the year, then shows each currency's panel.
     yearCard(year, state) {
       const mKey = `yr:${year}`;
-      const currencies = this.store.yearCurrencies(year);
+      const currencies = this.visibleCurrencies(this.store.yearCurrencies(year), state);
       if (!currencies.length) return '';
       const open = state.expandedMonths.has(mKey);
       const shown = this.shownCurrencies(mKey, currencies, state);
@@ -138,7 +149,7 @@
         open,
         isYear: true,
         isEmpty: !this.store.year(year)?.metadata.entries,
-        summaryHtml: B().MonthSummary(rows, { isFuture: false, mKey, shown: open ? shown : null, slots: this.store.currencyKeys() }, this.ctx),
+        summaryHtml: B().MonthSummary(rows, { isFuture: false, mKey, shown: open ? shown : null, slots: this.visibleCurrencies(this.store.currencyKeys(), state) }, this.ctx),
         panelsHtml,
         single: shown.length <= 1
       });

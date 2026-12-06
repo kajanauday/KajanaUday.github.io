@@ -767,6 +767,9 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     // starts closed so the whole year's list fits on screen (an open month is several screens tall there).
     const isPhone = () => window.matchMedia('(max-width: 700px)').matches;
     const expandedMonths = new Set(JSON.parse(sessionStorage.getItem(`${STORAGE_KEY}-open-months`) || 'null') || (isPhone() ? [] : [keyOf(new Date().getFullYear(), new Date().getMonth())]));
+    const CURRENCY_VIEW_KEY = `${STORAGE_KEY}-currency-view`;
+    const savedCurrencyView = localStorage.getItem(CURRENCY_VIEW_KEY);
+    let currencyView = ['both', 'INR', 'JPY'].includes(savedCurrencyView) ? savedCurrencyView : 'both';
     // Which currencies an open month (or event) shows, when chosen from its summary: month key → currency list. A month
     // not listed shows every currency. Remembered for the tab, like the open months.
     const monthCurrencies = new Map(JSON.parse(sessionStorage.getItem(`${STORAGE_KEY}-month-currencies`) || '[]'));
@@ -829,7 +832,28 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       specialMode = Boolean(on);
       sessionStorage.setItem(`${STORAGE_KEY}-special`, String(specialMode));
     }
-    const renderState = () => ({ expandedEntries, expandedMonths, monthCurrencies: Object.fromEntries(monthCurrencies), entryDraft, subEntryDraftParentId, ledgerDraft, editDraft, sortModes });
+    const currencyViewLabels = { both: 'All', INR: 'INR', JPY: 'JPY' };
+    function syncCurrencyViewControl() {
+      const ledger = document.querySelector('#ledger');
+      const toggle = document.querySelector('#currency-view-toggle');
+      const current = document.querySelector('#currency-view-current');
+      const menu = document.querySelector('#currency-view-options');
+      if (!ledger || !toggle || !current || !menu) return;
+      ledger.dataset.currencyView = currencyView;
+      current.textContent = currencyViewLabels[currencyView];
+      toggle.setAttribute('aria-label', `Currency view: ${currencyViewLabels[currencyView]}`);
+      menu.querySelectorAll('[data-currency-view-choice]').forEach(option => {
+        option.setAttribute('aria-pressed', String(option.dataset.currencyViewChoice === currencyView));
+      });
+    }
+    function closeCurrencyViewMenu() {
+      const toggle = document.querySelector('#currency-view-toggle');
+      const menu = document.querySelector('#currency-view-options');
+      if (!toggle || !menu) return;
+      menu.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+    }
+    const renderState = () => ({ expandedEntries, expandedMonths, monthCurrencies: Object.fromEntries(monthCurrencies), currencyView, entryDraft, subEntryDraftParentId, ledgerDraft, editDraft, sortModes });
     const B = () => window.LedgerBlueprints;
     const ledgerCtx = {
       fmt: formatMoney, compact: compactMoney, esc: escapeHtml, dayLabel, keyOf, catKey, monthLabel, regions,
@@ -867,6 +891,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       }
       const year = currentMonth.getFullYear();
       document.querySelector('#year-tabs').innerHTML = ledgerRenderer.yearTabs(year, specialMode);
+      syncCurrencyViewControl();
       // Keep open subsections open across re-renders (e.g. after saving an entry).
       const host = document.querySelector('#month-ledger');
       const keepOpen = [...host.querySelectorAll('.ledger-cat[open], .ledger-cat.is-editing')].map(cat => cat.dataset.key);
@@ -2477,6 +2502,39 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     function setupLedger() {
       const ledger = document.querySelector('#ledger');
       if (!ledger) return;
+      document.addEventListener('click', event => {
+        if (!event.target.closest('.currency-view-controller')) closeCurrencyViewMenu();
+      });
+      document.addEventListener('click', event => {
+        const toggle = event.target.closest('[data-currency-view-toggle]');
+        if (toggle) {
+          event.preventDefault();
+          const menu = document.querySelector('#currency-view-options');
+          const open = menu.hidden;
+          menu.hidden = !open;
+          toggle.setAttribute('aria-expanded', String(open));
+          return;
+        }
+        const choice = event.target.closest('[data-currency-view-choice]');
+        if (!choice) return;
+        event.preventDefault();
+        currencyView = choice.dataset.currencyViewChoice;
+        try {
+          localStorage.setItem(CURRENCY_VIEW_KEY, currencyView);
+        } catch (error) {
+          showToast('View changed, but this browser could not save the preference.');
+        }
+        closeCurrencyViewMenu();
+        renderLedger({ loadMissing: false });
+        document.querySelector('#currency-view-toggle')?.focus();
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') return;
+        const menu = document.querySelector('#currency-view-options');
+        if (!menu || menu.hidden) return;
+        closeCurrencyViewMenu();
+        document.querySelector('#currency-view-toggle')?.focus();
+      });
       // A press of about 0.8s on a phone opens the row's menu, the same one a right-click opens. Nothing is added,
       // edited or renamed by a gesture: that all happens from the menu.
       let longPressFired = false;

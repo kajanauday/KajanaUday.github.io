@@ -19,7 +19,7 @@
   </script>
   <title>Kajana Uday Expenses | Monthly ledger</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="../kajanauday.css?v=20261206h">
+  <link rel="stylesheet" href="../kajanauday.css?v=20261206q">
   <script src="../firebase-config.js?v=20261012a" defer></script>
   <script src="../firebase-auth.js?v=20261103a" defer></script>
   <script src="../offline-store.js?v=20261110c" defer></script>
@@ -27,8 +27,8 @@
   <script src="../data-layer.js?v=20261203a" defer></script>
   <script src="../ledger-search.js?v=20261205b" defer></script>
   <script src="../component-blueprints.js?v=20261203a" defer></script>
-  <script src="../renderer-engine.js?v=20261203a" defer></script>
-  <script src="../kajanauday.js?v=20261206a" defer></script>
+  <script src="../renderer-engine.js?v=20261206a" defer></script>
+  <script src="../kajanauday.js?v=20261206c" defer></script>
 </head>
 <body data-page="months">
   <header class="topbar ledger-topbar">
@@ -57,6 +57,16 @@
         <button type="button" class="icon-button" id="groups-button" aria-label="Groups" title="Groups: things gathered from any month or year"><i class="ti ti-stack-2" aria-hidden="true"></i><span class="nav-label">Groups</span></button>
       </div>
     </nav>
+    <div class="currency-view-controller">
+      <button type="button" class="currency-view-toggle" id="currency-view-toggle" data-currency-view-toggle aria-label="Currency view: All" aria-expanded="false" aria-controls="currency-view-options">
+        <span id="currency-view-current">All</span>
+      </button>
+      <div class="currency-view-options" id="currency-view-options" role="group" aria-label="Currency view" hidden>
+        <button type="button" data-currency-view-choice="both" aria-pressed="true">All</button>
+        <button type="button" data-currency-view-choice="INR" aria-pressed="false">INR</button>
+        <button type="button" data-currency-view-choice="JPY" aria-pressed="false">JPY</button>
+      </div>
+    </div>
   </header>
   <div class="legend-pop" id="legend-pop" role="dialog" aria-label="Key" hidden>
 <div class="lg-body">

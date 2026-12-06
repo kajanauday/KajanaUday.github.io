@@ -3092,7 +3092,7 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
      Disable it here so the navigation bar's bottom anchoring works on mobile browsers. */
   .ledger-topbar { height: 52px; padding: 7px 14px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand"; row-gap: 0; backdrop-filter: none; }
   .ledger-topbar > .brand-group { grid-area: brand; min-width: 0; }
-  .ledger-topbar > div:not(.brand-group):not(.header-actions) { display: none; }
+  .ledger-topbar > div:not(.brand-group):not(.header-actions):not(.currency-view-controller) { display: none; }
   .ledger-topbar .brand-word, .ledger-topbar .brand-word span { display: inline; font-size: 15px; letter-spacing: .01em; }
   .ledger-topbar .header-actions {
     position: fixed;
@@ -3210,3 +3210,126 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
    a swipe or a drag moves it, and nothing is drawn over the figures. */
 .month-block.month-block.month-block .month-summary { scrollbar-width: none; -ms-overflow-style: none; }
 .month-block.month-block.month-block .month-summary::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.ledger-topbar .header-actions { padding-right: 78px; }
+.currency-view-controller {
+  position: absolute;
+  z-index: 12;
+  top: 50%;
+  right: clamp(14px, 2vw, 24px);
+  width: 52px;
+  transform: translateY(-50%);
+}
+.currency-view-toggle {
+  width: 100%;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  cursor: pointer;
+  font: 700 10px var(--sans);
+}
+.currency-view-toggle i { color: var(--muted); font-size: 13px; }
+.currency-view-options {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface-raised, var(--surface));
+  box-shadow: var(--shadow-lg);
+}
+.currency-view-options[hidden] { display: none; }
+.currency-view-options button {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font: 500 12px var(--sans);
+  text-align: left;
+}
+.currency-view-options button:hover,
+.currency-view-options button[aria-pressed="true"] { background: var(--hover); color: var(--brand); }
+@media (max-width: 700px) {
+  .currency-view-controller {
+    top: 50%;
+    right: 12px;
+    width: 52px;
+    transform: translateY(-50%);
+  }
+  .currency-view-toggle { min-height: 26px; }
+  .ledger-topbar > .brand-group { max-width: calc(100% - 62px); }
+  #ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur,
+  #ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur {
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+  #ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur .ms-code,
+  #ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur .ms-code {
+    width: 24px;
+    min-width: 24px;
+    flex: none;
+    margin-right: 0;
+  }
+  #ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur .ms-kv,
+  #ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur .ms-kv + .ms-kv,
+  #ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur .ms-kv,
+  #ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur .ms-kv + .ms-kv {
+    width: auto;
+    min-width: 0;
+    flex: 1 1 0;
+    justify-content: center;
+    font-size: clamp(8px, 2.6vw, 10px);
+  }
+  #ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur .ms-kv + .ms-kv::before,
+  #ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur .ms-kv + .ms-kv::before { padding: 0 1px; }
+}
+
+#ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-ledger-head,
+#ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-ledger-head {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+#ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-ledger-head h2,
+#ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-ledger-head h2 { min-width: 0; }
+#ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-summary,
+#ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-summary {
+  order: 0;
+  min-width: 0;
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 0;
+  margin: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+@media (min-width: 701px) {
+  #ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur,
+  #ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur { flex: 0 0 max-content; }
+}
+@media (max-width: 700px) {
+  #ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-ledger-head,
+  #ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-ledger-head {
+    grid-template-columns: 112px minmax(0, 1fr);
+  }
+  #ledger[data-currency-view="INR"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur,
+  #ledger[data-currency-view="JPY"] .month-block:has(.month-summary .ms-cur) .month-tag.ms-cur { flex: 1 1 100%; }
+}
