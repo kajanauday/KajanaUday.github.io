@@ -19,7 +19,7 @@
   </script>
   <title>Kajana Uday Expenses | Monthly ledger</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="../kajanauday.css?v=20261206q">
+  <link rel="stylesheet" href="../kajanauday.css?v=20261206r">
   <script src="../firebase-config.js?v=20261012a" defer></script>
   <script src="../firebase-auth.js?v=20261103a" defer></script>
   <script src="../offline-store.js?v=20261110c" defer></script>
@@ -28,7 +28,7 @@
   <script src="../ledger-search.js?v=20261205b" defer></script>
   <script src="../component-blueprints.js?v=20261203a" defer></script>
   <script src="../renderer-engine.js?v=20261206a" defer></script>
-  <script src="../kajanauday.js?v=20261206c" defer></script>
+  <script src="../kajanauday.js?v=20261206d" defer></script>
 </head>
 <body data-page="months">
   <header class="topbar ledger-topbar">
@@ -42,6 +42,7 @@
         <div class="header-utility">
           <button type="button" class="icon-button header-utility-toggle" id="utility-menu-button" aria-label="More options" title="More options" aria-expanded="false" aria-controls="header-utility-menu"><i class="ti ti-dots" aria-hidden="true"></i><span class="nav-label">More</span></button>
           <div class="header-utility-menu" id="header-utility-menu" role="group" aria-label="More options">
+            <button type="button" class="icon-button mobile-special-menu-button" data-special-cards-menu aria-pressed="false" aria-label="Special cards and hashtags" title="Special cards and hashtags"><i class="ti ti-star-filled" aria-hidden="true"></i><span>Special cards &amp; tags</span></button>
             <button type="button" class="icon-button" id="trash-button" aria-label="Recently deleted" title="Recently deleted (last 25)"><i class="ti ti-trash" aria-hidden="true"></i><span>Delete</span><span class="trash-count" id="trash-count" hidden></span></button>
             <button type="button" class="icon-button theme-button" id="theme-button" aria-label="Switch to light theme" title="Switch to light theme"><i class="ti ti-sun" aria-hidden="true"></i><span>Brightness</span></button>
             <button type="button" class="icon-button" id="key-button" aria-label="Key: colours and marks" title="Key: colours, marks, what you can do" aria-expanded="false" aria-controls="legend-pop"><i class="ti ti-info-circle" aria-hidden="true"></i><span>Help &amp; key</span></button>

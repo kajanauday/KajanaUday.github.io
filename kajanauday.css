@@ -106,6 +106,7 @@
     .nav-side, .header-utility, .header-utility-menu { display: contents; }
     .header-utility-toggle { display: none; }
     .nav-label, .header-utility-menu .icon-button > span { display: none; }
+    .mobile-special-menu-button { display: none !important; }
     #month-button { order: 1; }
     #people-button { order: 2; }
     #money-button { order: 3; }
@@ -3087,6 +3088,8 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 
 /* ---- Phone navigation (up to 700px) ---- */
 @media (max-width: 700px) {
+  .year-tab-special { display: none; }
+  .header-utility-menu .mobile-special-menu-button { display: flex !important; }
   body[data-page="months"] { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   /* A backdrop filter makes fixed descendants position against this header instead of the viewport.
      Disable it here so the navigation bar's bottom anchoring works on mobile browsers. */

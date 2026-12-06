@@ -832,6 +832,15 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       specialMode = Boolean(on);
       sessionStorage.setItem(`${STORAGE_KEY}-special`, String(specialMode));
     }
+    function syncSpecialMenuButton() {
+      const button = document.querySelector('[data-special-cards-menu]');
+      if (!button) return;
+      const label = specialMode ? 'Back to months' : 'Special cards & tags';
+      button.setAttribute('aria-pressed', String(specialMode));
+      button.setAttribute('aria-label', specialMode ? 'Back to months' : 'Special cards and hashtags');
+      button.title = specialMode ? 'Back to months' : 'Special cards and hashtags';
+      button.querySelector('span').textContent = label;
+    }
     const currencyViewLabels = { both: 'All', INR: 'INR', JPY: 'JPY' };
     function syncCurrencyViewControl() {
       const ledger = document.querySelector('#ledger');
@@ -891,6 +900,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       }
       const year = currentMonth.getFullYear();
       document.querySelector('#year-tabs').innerHTML = ledgerRenderer.yearTabs(year, specialMode);
+      syncSpecialMenuButton();
       syncCurrencyViewControl();
       // Keep open subsections open across re-renders (e.g. after saving an entry).
       const host = document.querySelector('#month-ledger');
@@ -6066,6 +6076,13 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       document.addEventListener('click', event => {
         if (event.target.closest('#utility-menu-button')) return setOpen(!wrapper.classList.contains('is-open'));
         if (event.target.closest('#header-utility-menu')) {
+          if (event.target.closest('[data-special-cards-menu]')) {
+            setOpen(false);
+            setSpecialMode(!specialMode);
+            renderLedger();
+            window.scrollTo({ top: 0 });
+            return;
+          }
           if (event.target.closest('button')) setOpen(false);
           return;
         }
