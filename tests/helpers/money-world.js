@@ -130,6 +130,7 @@ function world({ viewer = false } = {}) {
     const B = () => window.LedgerBlueprints;
     const expandedEntries = new Set(), expandedMonths = new Set(), monthCurrencies = new Map();
     let currencyView = 'both';
+    const setCurrencyView = value => { currencyView = value; };
     const renderState = () => ({ expandedEntries, expandedMonths, monthCurrencies: {}, currencyView, ledgerDraft, entryDraft, subEntryDraftParentId, editDraft, sortModes, moneyKind: mpState.open ? mpState.kind : '' });
     const ledgerRenderer = {
       monthOrder: year => [...new Set([9, ...[...sectionsByMonth.keys()].filter(key => key.startsWith(String(year) + '-')).map(key => Number(key.slice(5, 7)) - 1), ...transactions.filter(item => item.date.startsWith(String(year) + '-')).map(item => Number(item.date.slice(5, 7)) - 1)])].sort((a, b) => b - a),
@@ -161,7 +162,7 @@ function world({ viewer = false } = {}) {
     const sortModes = {};
     function renderTrashDialog() {}
     ${            ['moneyBalance', 'linkLegacyMoneyItems', 'syncHoldIncome', 'openCloseDialog', 'writeMoney', 'closeOpenTotal', 'saveClose', 'unlinkedMoneyBalance', 'openMoneyPicker', 'setupCloseDialog', 'addDirectEntry', 'stampMoneyLink', 'dateFromForm', 'saveEntryDraft', 'ppWhereChanged', 'moneyDir', 'moneyDelta', 'moneyBoxes', 'moneyEntryFormHtml', 'moneySubFormHtml', 'moneyNoteFormHtml', 'moneyRowHtml', 'moneyBoxHtml', 'moneyNewPaneHtml', 'renderMoneyPage', 'moneySectionIn', 'moneyMonthFor', 'moneyCreateSection', 'moneyAddEntry', 'moneyAddSubsection', 'moneyEdit', 'moneySaveNote', 'moneyCopyContent', 'moneyPasteContent', 'moneyRename', 'moneySetCardClosed', 'topicCloseChoices', 'openMoneyTopicClose', 'saveMoneyTopicClose', 'moneyDeleteCard', 'moneyPageTarget', 'openMoneyPage', 'closeMoneyPage', 'openMoneyPageForEntry', 'setupMoneyPage', 'moneyKindForLedgerSection', 'moneyKindForLedgerEntry', 'moneyKindForLedgerForm', 'menuActions', 'deleteRow', 'releasePayments', 'updateTrashBadge', 'restoreTrash'].map(fn).join('\n')}
-    globalThis.api = { mp: { setupMoneyPage, mpState, moneyBoxes, moneyBoxHtml, renderMoneyPage, moneyAddEntry, moneyAddSubsection, moneyCreateSection, moneyEdit, moneySaveNote, moneyRename, moneySetCardClosed, topicCloseChoices, openMoneyTopicClose, saveMoneyTopicClose, moneyDeleteCard, moneyPageTarget, openMoneyPage, closeMoneyPage, openMoneyPageForEntry, moneyNewPaneHtml, moneyEntryFormHtml }, openCloseDialog, saveClose, saveEntryDraft, openMoneyPicker, setupCloseDialog, moneyBalance, moneyKindForLedgerForm, menuActions, closeState, deleteRow, restoreTrash, draft: () => ({ ledgerDraft, entryDraft, revealKey }) };
+    globalThis.api = { mp: { setupMoneyPage, mpState, moneyBoxes, moneyBoxHtml, renderMoneyPage, moneyAddEntry, moneyAddSubsection, moneyCreateSection, moneyEdit, moneySaveNote, moneyRename, moneySetCardClosed, topicCloseChoices, openMoneyTopicClose, saveMoneyTopicClose, moneyDeleteCard, moneyPageTarget, openMoneyPage, closeMoneyPage, openMoneyPageForEntry, moneyNewPaneHtml, moneyEntryFormHtml }, openCloseDialog, saveClose, saveEntryDraft, openMoneyPicker, setupCloseDialog, moneyBalance, moneyKindForLedgerForm, menuActions, closeState, deleteRow, restoreTrash, setCurrencyView, draft: () => ({ ledgerDraft, entryDraft, revealKey }) };
   `, context);
   const api = context.api;
   const money = {

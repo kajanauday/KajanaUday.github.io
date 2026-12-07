@@ -2594,6 +2594,7 @@ details.shared-settle[open] > summary i { transform: rotate(90deg); }
 .people-page { width: min(1440px, 100%); display: grid; gap: 12px; margin: 0 auto; padding: 14px clamp(14px, 2vw, 24px) 40px; }
 #ledger > .money-page { width: 100%; margin: 0; padding: 0; }
 #mp-boxes { gap: 12px; }
+.mp-currency-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; align-content: start; }
 .pp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .pp-title p { margin: 0; color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 .pp-title h2 { margin: 0; font-size: 21px; }
@@ -3065,10 +3066,15 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .mp-card-state { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 23px; padding: 0 7px; font-size: 10.5px; }
 .mp-add-card { flex: none; display: inline-flex; align-items: center; gap: 5px; }
 .mp-box .ledger-panel-head { display: block; padding-bottom: 6px; }
-.mp-topic-headline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 8px; min-width: 0; }
-.mp-box .mp-topic-headline h3 { display: flex; min-width: 0; gap: 5px; overflow: hidden; font-size: 14px; }
+.mp-card-collapse { min-width: 0; }
+.mp-box .mp-topic-card-head { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; user-select: none; }
+.mp-topic-card-head::-webkit-details-marker { display: none; }
+.mp-topic-card-head .mp-card-caret { flex: none; transition: transform .15s; }
+.mp-card-collapse[open] > .mp-topic-card-head .mp-card-caret { transform: rotate(90deg); }
+.mp-topic-headline { display: flex; flex: 1 1 auto; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.mp-box .mp-topic-headline h3 { display: flex; flex: 1 1 auto; min-width: 0; gap: 5px; overflow: hidden; font-size: 14px; }
 .mp-topic-headline h3 small { flex: none; }
-.mp-topic-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.mp-topic-totals { display: flex; flex: none; gap: clamp(10px, 1.2vw, 16px); min-width: 0; margin-left: auto; }
 .mp-topic-totals span { display: block; min-width: 0; padding: 0; text-align: right; }
 .mp-topic-totals b { overflow: hidden; color: var(--ink); font: 700 12px var(--mono); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .mp-topic-totals .mp-sum-debit, .mp-topic-side .mp-sum-debit { color: var(--mp-out); }
@@ -3170,6 +3176,23 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 /* Money pages: out and in are two colours that do not lean on red and green (amber leaving, blue arriving), and amounts carry no sign. */
 .mp-box, .money-page { --mp-out: #e0a526; --mp-in: #4da3ff; }
 :root[data-theme="light"] .mp-box, :root[data-theme="light"] .money-page { --mp-out: #b4690e; --mp-in: #1d63d6; }
+.mp-box.mp-kind-lent { --mp-kind-color: #4b83ef; }
+.mp-box.mp-kind-borrowed { --mp-kind-color: #a16ee8; }
+.mp-box.mp-kind-hold { --mp-kind-color: #d99a2b; }
+.mp-box.mp-kind-savings { --mp-kind-color: #2ea98b; }
+#ledger .mp-box {
+  border-color: color-mix(in srgb, var(--mp-kind-color) 24%, var(--edge));
+  border-top-color: color-mix(in srgb, var(--mp-kind-color) 34%, var(--edge));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--mp-kind-color) 8%, transparent), transparent 68%),
+    linear-gradient(180deg, var(--sheen-top) 0, var(--sheen-mid) 46px, transparent 120px),
+    var(--card);
+  box-shadow: 0 1px 2px var(--base-shadow),
+    0 16px 36px -18px color-mix(in srgb, var(--mp-kind-color) 48%, transparent),
+    inset 0 1px 0 var(--inset);
+}
+.mp-box .mp-topic-headline h3,
+.mp-box .mp-topic-side-head strong { color: color-mix(in srgb, var(--ink) 82%, var(--mp-kind-color)); }
 .mp-box .pp-row.mp-out, .mp-box .pp-row.mp-in { border-left: 0; }
 .mp-box .pp-row.mp-row { padding-right: 0; }
 .mp-box .mp-flow-lane > summary { padding-right: 0; }
@@ -3194,7 +3217,7 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 @media (max-width: 520px) { .mp-box .mp-note-form { display: flex; flex-wrap: wrap; } .mp-box .mp-note-form input[name="date"] { flex: 0 0 130px; } .mp-box .mp-note-form input[name="description"], .mp-box .mp-note-form input[name="place"] { flex: 1 1 110px; } .mp-box .mp-note-form input[name="amount"] { flex: 1 1 80px; } .mp-box .mp-note-form .settings-error { flex: 1 1 100%; } }
 @container (max-width: 420px) {
   .mp-topic-headline { gap: 5px; }
-  .mp-topic-totals { gap: 3px; }
+  .mp-topic-totals { gap: 8px; }
   .mp-topic-totals b { font-size: 10px; }
   .mp-box .mp-topic-headline h3 { font-size: 12px; }
 }

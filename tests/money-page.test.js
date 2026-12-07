@@ -162,7 +162,8 @@ test('Money sections and subsections use the month ledger expandable hierarchy',
     w.source(kind, { section: 'Kitasuna-5-Chome UR House', category: 'UR - Kitasuna5Chome', amount: 100000 });
     await open(w, kind);
     const rendered = html(w, '#mp-boxes');
-    assert.match(rendered, /<section class="ledger-panel[^"]*mp-box"[^>]*data-mp-key="inr\|Kitasuna-5-Chome UR House"/, `${kind} has a standalone topic card`);
+    assert.match(rendered, /<section class="ledger-panel[^"]*\bmp-box\b[^"]*"[^>]*data-mp-key="inr\|Kitasuna-5-Chome UR House"/, `${kind} has a standalone topic card`);
+    assert.match(rendered, new RegExp(`mp-kind-${kind}`), `${kind} has its own card tint`);
     assert.match(rendered, /<details class="mp-topic-side"[^>]*data-topic-side="debit"/, `${kind} has a collapsible Debit lane`);
     assert.match(rendered, /<details class="mp-topic-side"[^>]*data-topic-side="credit"/, `${kind} has a collapsible Credit lane`);
     assert.match(rendered, /<details class="mp-flow-sub"[^>]*data-mp-sub="UR - Kitasuna5Chome"/, `${kind} has a collapsible subsection`);
@@ -172,11 +173,15 @@ test('Money sections and subsections use the month ledger expandable hierarchy',
   }
 });
 
-test('Money Debit, Credit, and subsection details start collapsed and remember toggles', async () => {
+test('Money cards, Debit, Credit, and subsection details start collapsed and remember toggles', async () => {
   const w = world();
   w.source('hold', { section: 'Kitasuna-5-Chome UR House', category: 'UR - Kitasuna5Chome', amount: 100000 });
   await open(w, 'hold');
   const rendered = html(w, '#mp-boxes');
+  const cardKey = 'hold|inr|Kitasuna-5-Chome UR House';
+  const cardAt = rendered.indexOf(`data-mp-card-key="${cardKey}"`);
+  const cardTag = rendered.slice(rendered.lastIndexOf('<details', cardAt), rendered.indexOf('>', cardAt) + 1);
+  assert.doesNotMatch(cardTag, /\sopen(?:\s|>)/, 'the whole card starts collapsed');
   for (const side of ['debit', 'credit']) {
     const at = rendered.indexOf(`data-topic-side="${side}"`);
     const tag = rendered.slice(rendered.lastIndexOf('<details', at), rendered.indexOf('>', at) + 1);
@@ -195,6 +200,29 @@ test('Money Debit, Credit, and subsection details start collapsed and remember t
   assert.equal(w.api.mp.mpState.flowOpen[key], true);
   w.api.mp.renderMoneyPage();
   assert.match(html(w, '#mp-boxes'), /data-topic-side="debit"[^>]* open>/);
+
+  const card = { dataset: { mpCardKey: cardKey }, open: true };
+  await w.document.querySelector('#money-page').listeners.toggle({
+    target: { closest: selector => selector === '[data-mp-subsection]' || selector === '[data-topic-side]' ? null : selector === '[data-mp-card]' ? card : null }
+  });
+  assert.equal(w.api.mp.mpState.cardOpen[cardKey], true);
+  w.api.mp.renderMoneyPage();
+  assert.match(html(w, '#mp-boxes'), /data-mp-card-key="hold\|inr\|Kitasuna-5-Chome UR House" open>/);
+
+  card.open = false;
+  await w.document.querySelector('#money-page').listeners.toggle({
+    target: { closest: selector => selector === '[data-mp-subsection]' || selector === '[data-topic-side]' ? null : selector === '[data-mp-card]' ? card : null }
+  });
+  w.api.mp.renderMoneyPage();
+  const collapsed = html(w, '#mp-boxes');
+  const collapsedAt = collapsed.indexOf(`data-mp-card-key="${cardKey}"`);
+  const collapsedTag = collapsed.slice(collapsed.lastIndexOf('<details', collapsedAt), collapsed.indexOf('>', collapsedAt) + 1);
+  assert.doesNotMatch(collapsedTag, /\sopen(?:\s|>)/);
+
+  Object.assign(w.api.mp.mpState, { form: 'inr|Kitasuna-5-Chome UR House', formKind: 'hold' });
+  w.api.mp.renderMoneyPage();
+  const formMarkup = html(w, '#mp-boxes');
+  assert.match(formMarkup, /data-mp-card-key="hold\|inr\|Kitasuna-5-Chome UR House" open>/, 'an active entry form reveals its card');
 });
 
 test('the visible Add card action opens the new Money card form', async () => {
@@ -206,16 +234,20 @@ test('the visible Add card action opens the new Money card form', async () => {
   await page.listeners.click({ target: button });
   assert.equal(w.api.mp.mpState.adding, true);
   assert.match(w.document.querySelector('#mp-new').innerHTML, /New topic/);
-  assert.match(w.document.querySelector('#mp-new').innerHTML, /Outgoing: savings, lending, or held money/);
+  assert.match(w.document.querySelector('#mp-new').innerHTML, /Choose topic type/);
 });
 
-test('adding a Money card requires an explicit currency choice', async () => {
+test('adding a Money card requires an explicit type and currency, and supports all four types', async () => {
   const w = world();
   await open(w, 'lent');
   w.api.mp.setupMoneyPage();
   w.api.mp.mpState.adding = true;
   w.api.mp.renderMoneyPage();
   const markup = w.document.querySelector('#mp-new').innerHTML;
+  assert.match(markup, /name="kind" aria-label="Topic type" required/);
+  for (const [kind, label] of [['lent', 'Lend'], ['borrowed', 'Borrow'], ['hold', 'Hold'], ['savings', 'Save']]) {
+    assert.match(markup, new RegExp(`value="${kind}">${label}</option>`));
+  }
   assert.match(markup, /Choose currency/);
   assert.match(markup, /value="inr">INR/);
   assert.match(markup, /value="jpy">JPY/);
@@ -224,30 +256,73 @@ test('adding a Money card requires an explicit currency choice', async () => {
   const error = { textContent: '', hidden: true };
   const field = value => ({ value });
   const form = {
-    elements: { mode: field('outgoing'), currency: field(''), name: field('Kyoto') },
+    elements: { kind: field(''), currency: field(''), name: field('Kyoto') },
     matches: selector => selector === '[data-mp-new]',
     querySelector: () => error
   };
+  await page.listeners.submit({ preventDefault() {}, target: form });
+  assert.equal(error.textContent, 'Choose a money type.');
+  assert.equal(w.sections('2026-10', 'inr').length, 0);
+
+  form.elements.kind.value = 'lent';
   await page.listeners.submit({ preventDefault() {}, target: form });
   assert.equal(error.textContent, 'Choose a currency.');
   assert.equal(w.sections('2026-10', 'inr').length, 0);
 
   form.elements.currency.value = 'jpy';
   await page.listeners.submit({ preventDefault() {}, target: form });
-  const created = w.sections(new Date().toISOString().slice(0, 7), 'jpy').find(section => section.name === 'Kyoto');
+  const created = box(w, 'lent', 'Kyoto');
   assert.ok(created);
-  assert.equal(created.kind, 'lent');
-  assert.equal(created.topicMode, 'outgoing');
-  w.api.mp.mpState.adding = true;
+  assert.equal(created.property, 'jpy');
+  assert.equal(created.mode, 'outgoing');
+
+  for (const [kind, name, property] of [['borrowed', 'Emergency loan', 'inr'], ['hold', 'Temporary hold', 'jpy'], ['savings', 'Travel fund', 'inr']]) {
+    const worldForType = world();
+    await open(worldForType, 'all');
+    worldForType.api.mp.setupMoneyPage();
+    worldForType.api.mp.mpState.adding = true;
+    worldForType.api.mp.renderMoneyPage();
+    const typeForm = {
+      elements: { kind: field(kind), currency: field(property), name: field(name) },
+      matches: selector => selector === '[data-mp-new]',
+      querySelector: () => ({ textContent: '', hidden: true })
+    };
+    await worldForType.document.querySelector('#money-page').listeners.submit({ preventDefault() {}, target: typeForm });
+    const createdTopic = box(worldForType, kind, name);
+    assert.ok(createdTopic, `${kind} topic is created`);
+    assert.equal(createdTopic.property, property);
+    assert.equal(createdTopic.mode, kind === 'borrowed' ? 'borrowed' : 'outgoing');
+  }
+});
+
+test('the Money page follows the top currency filter for all, INR, and JPY topics', async () => {
+  const w = world();
+  w.source('lent', { section: 'INR older', month: '2026-08' });
+  w.source('lent', { section: 'INR newer', month: '2026-11' });
+  await w.api.mp.moneyCreateSection({ property: 'jpy', name: 'JPY older', date: '2026-08-03', kind: 'hold' });
+  await w.api.mp.moneyCreateSection({ property: 'jpy', name: 'JPY newer', date: '2026-11-03', kind: 'hold' });
+  await open(w, 'all');
+
+  const all = html(w, '#mp-boxes');
+  const inrAt = all.indexOf('data-mp-currency="inr"');
+  const jpyAt = all.indexOf('data-mp-currency="jpy"');
+  assert.ok(inrAt >= 0 && jpyAt > inrAt, 'INR topics are grouped left of the JPY column');
+  const inrColumn = all.slice(inrAt, jpyAt);
+  const jpyColumn = all.slice(jpyAt);
+  assert.ok(inrColumn.indexOf('INR newer') < inrColumn.indexOf('INR older'), 'INR topics are newest first');
+  assert.ok(jpyColumn.indexOf('JPY newer') < jpyColumn.indexOf('JPY older'), 'JPY topics are newest first');
+
+  w.api.setCurrencyView('INR');
   w.api.mp.renderMoneyPage();
-  form.elements.mode.value = 'borrowed';
-  form.elements.name.value = 'Emergency loan';
-  form.elements.currency.value = 'inr';
-  await page.listeners.submit({ preventDefault() {}, target: form });
-  const borrowed = w.sections(new Date().toISOString().slice(0, 7)).find(section => section.name === 'Emergency loan');
-  assert.ok(borrowed);
-  assert.equal(borrowed.kind, 'borrowed');
-  assert.equal(borrowed.topicMode, 'borrowed');
+  assert.match(html(w, '#mp-boxes'), /INR newer/);
+  assert.doesNotMatch(html(w, '#mp-boxes'), /JPY newer/);
+  assert.doesNotMatch(html(w, '#mp-boxes'), /data-mp-currency="jpy"/);
+
+  w.api.setCurrencyView('JPY');
+  w.api.mp.renderMoneyPage();
+  assert.match(html(w, '#mp-boxes'), /JPY newer/);
+  assert.doesNotMatch(html(w, '#mp-boxes'), /INR newer/);
+  assert.doesNotMatch(html(w, '#mp-boxes'), /data-mp-currency="inr"/);
 });
 
 test('deleting a base entry warns and detaches its repayment as a visible Money buffer; restoring relinks it', async () => {
@@ -759,6 +834,7 @@ test('opening a Money entry shows its topic in the all-topics view', async () =>
   await w.api.mp.openMoneyPageForEntry(b.id);
   assert.equal(w.api.mp.mpState.kind, 'all');
   assert.ok(html(w, '#mp-boxes').includes('Old loan'));
+  assert.match(html(w, '#mp-boxes'), /data-mp-card-key="borrowed\|inr\|Old loan" open>/, 'the focused topic opens to reveal the selected entry');
   w.toasts.length = 0;
   await w.api.mp.openMoneyPageForEntry('plain');
   assert.ok(w.toasts.some(text => /not part of/.test(text)));

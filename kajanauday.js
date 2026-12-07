@@ -2726,6 +2726,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         }
         closeCurrencyViewMenu();
         renderLedger({ loadMissing: false });
+        renderMoneyPage();
         document.querySelector('#currency-view-toggle')?.focus();
       });
       document.addEventListener('keydown', event => {
@@ -4937,7 +4938,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       borrowed: { first: 'Borrowed', less: 'Repaid' }, lent: { first: 'Lent out', less: 'Returned' },
       hold: { first: 'On hold', less: 'Returned' }, savings: { first: 'Saved', less: 'Withdrawn' }
     };
-    const mpState = { kind: 'all', open: false, form: null, formSub: '', formSide: '', formKind: '', subFor: '', subSide: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', notesOpen: {}, adding: false, addingKind: '', renaming: '', renamingKind: '', menu: null, flowOpen: {}, subOpen: {}, monthOpen: {} };
+    const mpState = { kind: 'all', open: false, form: null, formSub: '', formSide: '', formKind: '', subFor: '', subSide: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', notesOpen: {}, adding: false, addingKind: '', renaming: '', renamingKind: '', menu: null, cardOpen: {}, flowOpen: {}, subOpen: {}, monthOpen: {} };
     let moneyTopicClipboard = null;
     const moneyPageEl = () => document.querySelector('#money-page');
     const moneyPageOpen = () => Boolean(mpState.open && moneyPageEl() && !moneyPageEl().hidden);
@@ -5215,6 +5216,14 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const balance = `${box.balance < 0 ? '−' : ''}${money(Math.abs(box.balance))}`;
       const newest = (a, b) => String(b.item.date).localeCompare(String(a.item.date)) || String(b.item.id).localeCompare(String(a.item.id));
       const renaming = mpState.renaming === box.key && mpState.renamingKind === kind;
+      const cardKey = `${kind}|${box.key}`;
+      const activeCardEntry = box.rows.some(row => row.item.id === mpState.editing || row.item.id === mpState.noteForm);
+      const cardOpen = mpState.cardOpen[cardKey] === true
+        || (mpState.form === box.key && mpState.formKind === kind)
+        || (mpState.subFor === box.key && mpState.subKind === kind)
+        || renaming
+        || activeCardEntry;
+      const renameForm = renaming ? `<form class="pp-rename" data-mp-rename="${escapeHtml(box.key)}" data-mp-kind="${kind}" novalidate><input name="name" maxlength="40" autocomplete="off" value="${escapeHtml(box.name)}" aria-label="New name"><button type="submit" class="primary-button pp-add-go" aria-label="Save the name"><i class="ti ti-check" aria-hidden="true"></i></button><button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button></form>` : '';
       const sides = ['debit', 'credit'].map(side => {
         const sideName = side === 'debit' ? 'Debit' : 'Credit';
         const sideKey = `${kind}|${box.key}|${side}`;
@@ -5248,19 +5257,21 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           </div>
         </details>`;
       }).join('');
-      return `<section class="ledger-panel ${regions[box.property]?.color || ''} pp-box mp-box${box.closed ? ' is-topic-closed' : ''}" data-mp-key="${escapeHtml(box.key)}" data-mp-kind="${kind}">
-        <header class="ledger-panel-head">
+      return `<section class="ledger-panel ${regions[box.property]?.color || ''} pp-box mp-box mp-kind-${kind}${box.closed ? ' is-topic-closed' : ''}" data-mp-key="${escapeHtml(box.key)}" data-mp-kind="${kind}" data-mp-property="${escapeHtml(box.property)}">
+        <details class="mp-card-collapse" data-mp-card data-mp-card-key="${escapeHtml(cardKey)}"${cardOpen ? ' open' : ''}>
+        <summary class="ledger-panel-head mp-topic-card-head">
+          <i class="ti ti-chevron-right ledger-type-caret mp-card-caret" aria-hidden="true"></i>
           <div class="mp-topic-headline">
-            ${renaming ? `<form class="pp-rename" data-mp-rename="${escapeHtml(box.key)}" data-mp-kind="${kind}" novalidate><input name="name" maxlength="40" autocomplete="off" value="${escapeHtml(box.name)}" aria-label="New name"><button type="submit" class="primary-button pp-add-go" aria-label="Save the name"><i class="ti ti-check" aria-hidden="true"></i></button><button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button></form>`
-              : `<h3>${escapeHtml(box.name)} <small>${escapeHtml(regions[box.property]?.code || box.property)}</small>${isViewer ? '' : `<button type="button" class="quiet-button mp-card-state" data-mp-card-state="${escapeHtml(box.key)}" data-mp-kind="${kind}" data-mp-closed="${box.closed ? 'true' : 'false'}" aria-label="${box.closed ? 'Reopen' : 'Close'} ${escapeHtml(box.name)}" title="${box.closed ? 'Reopen this topic' : 'Close this topic'}"><i class="ti ti-${box.closed ? 'lock-open' : 'lock'}" aria-hidden="true"></i></button>`}</h3>`}
+            <h3>${escapeHtml(box.name)} <small>${escapeHtml(regions[box.property]?.code || box.property)}</small>${isViewer ? '' : `<button type="button" class="quiet-button mp-card-state" data-mp-card-state="${escapeHtml(box.key)}" data-mp-kind="${kind}" data-mp-closed="${box.closed ? 'true' : 'false'}" aria-label="${box.closed ? 'Reopen' : 'Close'} ${escapeHtml(box.name)}" title="${box.closed ? 'Reopen this topic' : 'Close this topic'}"><i class="ti ti-${box.closed ? 'lock-open' : 'lock'}" aria-hidden="true"></i></button>`}</h3>
             <div class="mp-topic-totals" aria-label="Topic totals">
               <span title="Debit" aria-label="Debit"><b class="mp-sum-debit">${money(box.debit)}</b></span>
               <span title="Credit" aria-label="Credit"><b class="mp-sum-credit">${money(box.credit)}</b></span>
               <span title="Balance" aria-label="Balance"><b class="mp-sum-balance">${balance}</b></span>
             </div>
           </div>
-        </header>
-        <div class="mp-topic-sections">${sides}</div>
+        </summary>
+        <div class="mp-topic-sections">${renameForm}${sides}</div>
+        </details>
       </section>`;
     }
     function moneyNewPaneHtml() {
@@ -5268,7 +5279,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       return `<section class="ledger-panel pp-box pp-newbox"><header class="ledger-panel-head"><h3>New topic</h3></header>
         <form class="pp-add mp-new" data-mp-new novalidate>
           <div class="pp-add-row">
-            <select name="mode" aria-label="Topic accounting" required><option value="outgoing">Outgoing: savings, lending, or held money</option><option value="borrowed">Borrowed: money received as a loan</option></select>
+            <select name="kind" aria-label="Topic type" required><option value="" disabled selected>Choose topic type</option><option value="lent">Lend</option><option value="borrowed">Borrow</option><option value="hold">Hold</option><option value="savings">Save</option></select>
             <select name="currency" aria-label="Currency" required><option value="" disabled selected>Choose currency</option>${options}</select>
             <input name="name" maxlength="40" autocomplete="off" placeholder="Topic name" aria-label="Topic name">
             <button type="submit" class="primary-button pp-add-go" aria-label="Add"><i class="ti ti-check" aria-hidden="true"></i></button>
@@ -5280,17 +5291,23 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     function renderMoneyPage() {
       const boxesEl = document.querySelector('#mp-boxes');
       if (!boxesEl) return [];
-      const boxes = moneyBoxes();
+      const boxes = moneyBoxes().filter(box => currencyView === 'both' || box.property.toUpperCase() === currencyView);
       document.querySelector('#mp-new').innerHTML = !isViewer && mpState.adding ? moneyNewPaneHtml() : '';
       const addCard = document.querySelector('[data-mp-add-card]');
       if (addCard) {
         addCard.hidden = isViewer;
         addCard.setAttribute('aria-expanded', String(Boolean(mpState.adding)));
       }
-      boxesEl.innerHTML = boxes.map(box => moneyBoxHtml(box)).join('');
+      const columns = ['inr', 'jpy'].map(property => ({
+        property,
+        boxes: boxes.filter(box => box.property === property)
+      })).filter(column => column.boxes.length);
+      boxesEl.innerHTML = columns.map(column => `<div class="mp-currency-column" data-mp-currency="${column.property}" role="group" aria-label="${escapeHtml(regions[column.property]?.code || column.property)} topics">${column.boxes.map(box => moneyBoxHtml(box)).join('')}</div>`).join('');
       const empty = document.querySelector('#mp-empty');
       empty.hidden = boxes.length > 0;
-      empty.textContent = 'No topics yet. Add a topic to start tracking money.';
+      empty.textContent = currencyView === 'both'
+        ? 'No topics yet. Add a topic to start tracking money.'
+        : `No ${currencyView} topics yet. Add a topic to start tracking money.`;
       markPicks();
       return boxes;
     }
@@ -5745,6 +5762,10 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         subFor: '',
         editing: ''
       });
+      if (focus) {
+        const focusedBox = moneyBoxes().find(box => box.key === focus && (kind === 'all' || box.kind === kind));
+        if (focusedBox) mpState.cardOpen[`${focusedBox.kind}|${focus}`] = true;
+      }
       document.querySelector('.year-bar').hidden = true;
       document.querySelector('#month-ledger').hidden = true;
       moneyPageEl().hidden = false;
@@ -5794,7 +5815,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           if (isViewer) return viewOnly();
           Object.assign(mpState, { adding: !mpState.adding, addingKind: '' });
           renderMoneyPage();
-          return page.querySelector('.mp-new [name="name"]')?.focus();
+          return page.querySelector('.mp-new [name="kind"]')?.focus();
         }
         const deleteCard = event.target.closest('[data-mp-delete-card]');
         if (deleteCard) {
@@ -5803,6 +5824,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         }
         const cardState = event.target.closest('[data-mp-card-state]');
         if (cardState) {
+          event.preventDefault();
+          event.stopPropagation();
           const change = {
             key: cardState.dataset.mpCardState,
             kind: cardState.dataset.mpKind || mpState.kind,
@@ -6024,7 +6047,12 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           return;
         }
         const side = event.target.closest('[data-topic-side]');
-        if (side) mpState.flowOpen[side.dataset.mpSideKey] = side.open;
+        if (side) {
+          mpState.flowOpen[side.dataset.mpSideKey] = side.open;
+          return;
+        }
+        const card = event.target.closest('[data-mp-card]');
+        if (card) mpState.cardOpen[card.dataset.mpCardKey] = card.open;
       }, true);
       page.addEventListener('submit', async event => {
         event.preventDefault();
@@ -6046,8 +6074,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
         if (form.matches('[data-mp-new]')) {
-          const mode = fields.mode.value;
-          const kind = mode === 'borrowed' ? 'borrowed' : 'lent';
+          const kind = fields.kind.value;
+          const mode = kind === 'borrowed' ? 'borrowed' : 'outgoing';
           const outcome = await moneyCreateSection({ property: fields.currency.value, name: fields.name.value, date: mpToday(), kind, mode });
           if (outcome.error) return shout(form, outcome.error);
           await done(outcome.message);
