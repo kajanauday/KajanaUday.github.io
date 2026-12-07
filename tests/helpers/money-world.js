@@ -36,6 +36,9 @@ function fakeDocument() {
       date: { value: '', focus() {} }, amount: { value: '', disabled: false, focus() {} },
       paymentMode: { value: 'full' }, remainderTreatment: { value: 'carry' }, label: { value: '', focus() {} }
     };
+    if (sel === '#topic-close-form') el.elements = {
+      date: { value: '' }, treatment: { value: '', innerHTML: '' }
+    };
     return el;
   };
   return { els, addEventListener() {}, querySelectorAll: () => [], querySelector: sel => { if (!els.has(sel)) els.set(sel, make(sel)); return els.get(sel); } };
@@ -44,7 +47,7 @@ function fakeDocument() {
 // ---- a ledger in memory ----
 function world({ viewer = false } = {}) {
   const sectionsByMonth = new Map();        // 'YYYY-MM|property' → sections (the month's own list)
-  const monthsSet = new Set(['2026']);
+  const monthsSet = new Set(['2026', String(new Date().getFullYear())]);
   const transactions = [];
   const toasts = [];
   const confirmations = [];
@@ -149,27 +152,30 @@ function world({ viewer = false } = {}) {
     ${constLine('mpToday')}
     ${constLine('realDateText')}
     ${constLine('moneyBoxByKey')}
+    ${constLine('moneyKindForTopic')}
+    let topicCloseState = null;
+    let moneyTopicClipboard = null;
     const sourceOfMoneyId = moneyId => transactions.find(item => !item.parentId && item.moneyId === moneyId && !item.moneyRef) || null;
     const clipboard = null;
     const pasteFits = () => null;
     const sortModes = {};
     function renderTrashDialog() {}
-    ${        ['moneyBalance', 'linkLegacyMoneyItems', 'syncHoldIncome', 'openCloseDialog', 'writeMoney', 'closeOpenTotal', 'saveClose', 'unlinkedMoneyBalance', 'openMoneyPicker', 'setupCloseDialog', 'addDirectEntry', 'stampMoneyLink', 'dateFromForm', 'saveEntryDraft', 'ppWhereChanged', 'moneyDir', 'moneyDelta', 'moneyBoxes', 'moneyEntryFormHtml', 'moneySubFormHtml', 'moneyNoteFormHtml', 'moneyRowHtml', 'moneyBoxHtml', 'moneyNewPaneHtml', 'renderMoneyPage', 'moneySectionIn', 'moneyMonthFor', 'moneyCreateSection', 'moneyAddEntry', 'moneyAddSubsection', 'moneyEdit', 'moneySaveNote', 'moneyRename', 'moneySetCardClosed', 'moneyDeleteCard', 'moneyPageTarget', 'openMoneyPage', 'closeMoneyPage', 'openMoneyPageForEntry', 'setupMoneyPage', 'moneyKindForLedgerSection', 'moneyKindForLedgerEntry', 'moneyKindForLedgerForm', 'menuActions', 'deleteRow', 'releasePayments', 'updateTrashBadge', 'restoreTrash'].map(fn).join('\n')}
-    globalThis.api = { mp: { setupMoneyPage, mpState, moneyBoxes, moneyBoxHtml, renderMoneyPage, moneyAddEntry, moneyAddSubsection, moneyCreateSection, moneyEdit, moneySaveNote, moneyRename, moneySetCardClosed, moneyDeleteCard, moneyPageTarget, openMoneyPage, closeMoneyPage, openMoneyPageForEntry, moneyNewPaneHtml, moneyEntryFormHtml }, openCloseDialog, saveClose, saveEntryDraft, openMoneyPicker, setupCloseDialog, moneyBalance, moneyKindForLedgerForm, menuActions, closeState, deleteRow, restoreTrash, draft: () => ({ ledgerDraft, entryDraft, revealKey }) };
+    ${            ['moneyBalance', 'linkLegacyMoneyItems', 'syncHoldIncome', 'openCloseDialog', 'writeMoney', 'closeOpenTotal', 'saveClose', 'unlinkedMoneyBalance', 'openMoneyPicker', 'setupCloseDialog', 'addDirectEntry', 'stampMoneyLink', 'dateFromForm', 'saveEntryDraft', 'ppWhereChanged', 'moneyDir', 'moneyDelta', 'moneyBoxes', 'moneyEntryFormHtml', 'moneySubFormHtml', 'moneyNoteFormHtml', 'moneyRowHtml', 'moneyBoxHtml', 'moneyNewPaneHtml', 'renderMoneyPage', 'moneySectionIn', 'moneyMonthFor', 'moneyCreateSection', 'moneyAddEntry', 'moneyAddSubsection', 'moneyEdit', 'moneySaveNote', 'moneyCopyContent', 'moneyPasteContent', 'moneyRename', 'moneySetCardClosed', 'topicCloseChoices', 'openMoneyTopicClose', 'saveMoneyTopicClose', 'moneyDeleteCard', 'moneyPageTarget', 'openMoneyPage', 'closeMoneyPage', 'openMoneyPageForEntry', 'setupMoneyPage', 'moneyKindForLedgerSection', 'moneyKindForLedgerEntry', 'moneyKindForLedgerForm', 'menuActions', 'deleteRow', 'releasePayments', 'updateTrashBadge', 'restoreTrash'].map(fn).join('\n')}
+    globalThis.api = { mp: { setupMoneyPage, mpState, moneyBoxes, moneyBoxHtml, renderMoneyPage, moneyAddEntry, moneyAddSubsection, moneyCreateSection, moneyEdit, moneySaveNote, moneyRename, moneySetCardClosed, topicCloseChoices, openMoneyTopicClose, saveMoneyTopicClose, moneyDeleteCard, moneyPageTarget, openMoneyPage, closeMoneyPage, openMoneyPageForEntry, moneyNewPaneHtml, moneyEntryFormHtml }, openCloseDialog, saveClose, saveEntryDraft, openMoneyPicker, setupCloseDialog, moneyBalance, moneyKindForLedgerForm, menuActions, closeState, deleteRow, restoreTrash, draft: () => ({ ledgerDraft, entryDraft, revealKey }) };
   `, context);
   const api = context.api;
   const money = {
     store, transactions, toasts, confirmations, document, api,
     sections: (month = '2026-10', property = 'inr') => own(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, property),
     // An original entry, as the entry form writes it into a section's own entries (or a subsection of the user's).
-    source(kind, { month = '2026-08', day = '10', amount = 100000, description = 'Loan', section, category = 'Direct entries' } = {}) {
+    source(kind, { month = '2026-08', day = '10', amount = 100000, description = 'Loan', place = '', section, category = 'Direct entries' } = {}) {
       const title = { borrowed: 'Borrowed', lent: 'Lent out', hold: 'On hold', savings: 'Savings' }[kind];
       const name = section || title;
       const list = own(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 'inr');
       let sec = list.find(item => item.name === name);
       if (!sec) list.push(sec = { name, type: 'net', kind, subsections: [], roles: {}, block: true, calc: ExpenseStore.defaultCalc(kind) });
       if (!sec.subsections.includes(category)) { sec.subsections.push(category); sec.roles[category] = ExpenseStore.SECTION_ROLES.fallback[kind]; }
-      const row = { id: `src-${++seq}`, property: 'inr', date: `${month}-${day}`, section: name, category, description, place: '', amount, type: 'net' };
+      const row = { id: `src-${++seq}`, property: 'inr', date: `${month}-${day}`, section: name, category, description, place, amount, type: 'net' };
       transactions.push(row);
       return row;
     },

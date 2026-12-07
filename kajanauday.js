@@ -737,7 +737,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       });
       pickerList.addEventListener('change', event => {
         const section = event.target.closest('[data-money-section]');
-        if (!section) return;
+        if (!section || !box) return;
         const update = (control, boxes) => {
           const checked = boxes.filter(box => box.checked).length;
           control.checked = checked === boxes.length;
@@ -4937,7 +4937,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       borrowed: { first: 'Borrowed', less: 'Repaid' }, lent: { first: 'Lent out', less: 'Returned' },
       hold: { first: 'On hold', less: 'Returned' }, savings: { first: 'Saved', less: 'Withdrawn' }
     };
-    const mpState = { kind: 'lent', open: false, form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', notesOpen: {}, adding: false, addingKind: '', renaming: '', renamingKind: '', menu: null, flowOpen: {}, subOpen: {}, monthOpen: {} };
+    const mpState = { kind: 'all', open: false, form: null, formSub: '', formSide: '', formKind: '', subFor: '', subSide: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', notesOpen: {}, adding: false, addingKind: '', renaming: '', renamingKind: '', menu: null, flowOpen: {}, subOpen: {}, monthOpen: {} };
+    let moneyTopicClipboard = null;
     const moneyPageEl = () => document.querySelector('#money-page');
     const moneyPageOpen = () => Boolean(mpState.open && moneyPageEl() && !moneyPageEl().hidden);
     // Which way the money moves for an entry of a role: 'out' leaves me, 'in' comes to me, '' neither (an explanation, such as a write-off).
@@ -4952,66 +4953,207 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       if (kind === 'savings' && role === 'return' && amount < 0) return amount;
       return 0;
     }
-    // Every section of a kind, joined across months and kept apart by currency: its subsections, its entries, what went out and came in, and the balance.
-    function moneyBoxes(kind) {
-      const cash = CLOSE_TEXT[kind].role;
-      const direct = window.LedgerBlueprints.DIRECT_SUBSECTION;
+    // Each topic is joined across months and kept separate by currency and accounting mode.
+    function moneyBoxes(kind = 'all') {
       const boxes = new Map();
+      const byLocation = new Map();
       store.yearIds().forEach(year => {
         for (let monthIndex = 0; monthIndex < 12; monthIndex++) Object.keys(regions).forEach(property => {
           store.sections(year, monthIndex, property).forEach(section => {
-            if (section.type !== 'net' || ExpenseStore.sectionKind(section) !== kind) return;
+            const sectionKind = section.type === 'net' ? ExpenseStore.sectionKind(section) : '';
+            if (!MONEY_PAGES[sectionKind] || (kind !== 'all' && sectionKind !== kind)) return;
             const key = `${property}|${section.name}`;
-            const box = boxes.get(key) || boxes.set(key, { key, property, name: section.name, months: new Map(), subs: new Map(), rows: [], latest: '' }).get(key);
-            box.months.set(keyOf(year, monthIndex), section);
-            box.latest = box.latest < keyOf(year, monthIndex) ? keyOf(year, monthIndex) : box.latest;
+            const boxKey = `${sectionKind}|${key}`;
+            const box = boxes.get(boxKey) || boxes.set(boxKey, {
+              key, kind: sectionKind, property, name: section.name, mode: section.topicMode || (sectionKind === 'borrowed' ? 'borrowed' : 'outgoing'),
+              months: new Map(), subs: new Map(), sideSubs: { debit: new Map(), credit: new Map() }, rows: [], latest: ''
+            }).get(boxKey);
+            const mKey = keyOf(year, monthIndex);
+            box.months.set(mKey, section);
+            byLocation.set(`${property}|${mKey}|${sectionKind}|${section.name}`, box);
+            box.latest = box.latest < mKey ? mKey : box.latest;
             (section.subsections || []).forEach(sub => { if (!box.subs.has(sub)) box.subs.set(sub, { name: sub, role: ExpenseStore.subsectionRole(section, sub) }); });
+            (section.topicSubsections || []).forEach(({ side, name: sub }) => {
+              if (box.sideSubs[side] && sub) box.sideSubs[side].set(sub, { name: sub, role: ExpenseStore.subsectionRole(section, sub) });
+            });
           });
         });
       });
       transactions.filter(item => !item.parentId && !item.eventId && item.type === 'net').forEach(item => {
-        const box = boxes.get(`${item.property}|${item.section}`);
-        const section = box?.months.get(item.date.slice(0, 7));
+        const mKey = item.date.slice(0, 7);
+        const section = store.sections(...yearMonthOf(mKey), item.property)
+          .find(section => section.type === 'net' && section.name === item.section);
         if (!section) return;
+        const sectionKind = ExpenseStore.sectionKind(section);
+        if (!MONEY_PAGES[sectionKind] || (kind !== 'all' && sectionKind !== kind)) return;
+        const box = byLocation.get(`${item.property}|${mKey}|${sectionKind}|${item.section}`);
+        if (!box) return;
         const role = item.moneyRole || ExpenseStore.subsectionRole(section, item.category);
-        const delta = moneyDelta(Number(store.entryTotal(item.id)) || 0, role, kind);
+        const boxKind = ExpenseStore.sectionKind(section);
+        const delta = moneyDelta(Number(store.entryTotal(item.id)) || 0, role, boxKind);
+        const dir = moneyDir(delta, boxKind, role === CLOSE_TEXT[boxKind].role && !item.moneyAdjustment);
+        const side = item.moneySide || (dir === 'out' ? 'debit' : dir === 'in' ? 'credit' : boxKind === 'borrowed' ? 'debit' : 'credit');
         if (!box.subs.has(item.category)) box.subs.set(item.category, { name: item.category, role });
-        box.rows.push({ item, role, delta, dir: moneyDir(delta, kind, role === cash), amount: Math.abs(Number(store.entryTotal(item.id)) || 0) });
+        if (box.sideSubs[side] && item.category !== window.LedgerBlueprints.DIRECT_SUBSECTION) {
+          box.sideSubs[side].set(item.category, { name: item.category, role });
+        }
+        box.rows.push({ item, role, delta, dir, side, amount: Math.abs(Number(store.entryTotal(item.id)) || 0) });
         box.latest = box.latest < item.date ? item.date : box.latest;
       });
       return [...boxes.values()].map(box => {
-        const out = box.rows.filter(row => row.dir === 'out').reduce((sum, row) => sum + row.amount, 0);
-        const inn = box.rows.filter(row => row.dir === 'in').reduce((sum, row) => sum + row.amount, 0);
+        const debit = box.rows.filter(row => row.side === 'debit').reduce((sum, row) => sum + row.amount, 0);
+        const credit = box.rows.filter(row => row.side === 'credit').reduce((sum, row) => sum + row.amount, 0);
         const balance = box.rows.reduce((sum, row) => sum + row.delta, 0);
         const closed = box.months.size > 0 && [...box.months.values()].every(section => section.closed);
-        return { ...box, out, inn, balance, closed, settled: box.rows.length > 0 && balance === 0 };
+        return { ...box, debit, credit, balance, closed, settled: box.rows.length > 0 && balance === 0 };
       }).sort((a, b) => String(b.latest).localeCompare(String(a.latest)) || a.name.localeCompare(b.name));
     }
-    const moneyBoxByKey = (kind, key) => moneyBoxes(kind).find(box => box.key === key) || null;
+    const moneyBoxByKey = (kind, key) => moneyBoxes(kind).find(box => box.key === key && (kind === 'all' || box.kind === kind)) || null;
+    const moneyKindForTopic = (kind, key) => MONEY_PAGES[kind] ? kind : moneyBoxes().find(box => box.key === key)?.kind || '';
+    function moneyCopyContent({ key, kind, side, sub = '', id = '', cut = false }) {
+      if (isViewer) { viewOnly(); return; }
+      const box = moneyBoxByKey(kind, key);
+      if (!box) return showToast('That topic could not be found.');
+      if (cut && box.closed) return showToast('Reopen the topic before cutting its contents.');
+      const selected = id ? box.rows.filter(row => row.item.id === id) : box.rows.filter(row => row.side === side && row.item.category === sub);
+      const source = id ? selected[0] : null;
+      if (id && !source) return showToast('That topic entry could not be found.');
+      if (!id && !box.sideSubs[side]?.has(sub)) return showToast('That topic subsection could not be found.');
+      if (cut && selected.some(row => row.item.moneyId)) return showToast('Linked money entries cannot be moved; copy them if you need an independent entry.');
+      moneyTopicClipboard = {
+        type: id ? 'entry' : 'subsection', cut, key, kind, mode: box.mode, property: box.property,
+        side, sub: id ? source.item.category : sub,
+        items: selected.map(row => ({
+          item: JSON.parse(JSON.stringify(row.item)), side: row.side,
+          notes: transactions.filter(note => note.parentId === row.item.id).map(note => JSON.parse(JSON.stringify(note)))
+        })),
+        month: box.months.size ? [...box.months.keys()].sort().at(-1) : ''
+      };
+      showToast(`${id ? 'Entry' : 'Subsection'} ${cut ? 'cut' : 'copied'}. Right-click a topic lane and choose Paste.`);
+    }
+    async function moneyPasteContent({ key, kind, side, sub = '' }) {
+      if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      if (!moneyTopicClipboard) return { error: 'Nothing is ready to paste.' };
+      const source = moneyTopicClipboard;
+      const target = moneyBoxByKey(kind, key);
+      if (!target) return { error: 'That destination topic could not be found.' };
+      if (target.closed) return { error: `“${target.name}” is closed. Reopen it before pasting.` };
+      if (target.property !== source.property) return { error: 'Copy and paste require the same currency.' };
+      if (target.mode !== source.mode) return { error: 'Copy and paste between outgoing and borrowed topics is not supported because Debit and Credit mean different things.' };
+      if (source.cut && source.key === key && source.side === side && (!sub || sub === source.sub)) return { error: 'Choose a different topic lane to move this content.' };
+      if (source.cut) {
+        const sourceBox = moneyBoxByKey(source.kind, source.key);
+        if (!sourceBox || sourceBox.closed) return { error: 'Reopen the source topic before moving its contents.' };
+        if (source.items.some(item => !transactions.some(row => row.id === item.item.id))) return { error: 'The cut content changed before it could be moved. Copy it again.' };
+      }
+      const category = sub || (source.type === 'subsection' ? source.sub : window.LedgerBlueprints.DIRECT_SUBSECTION);
+      if (!category) return { error: 'Choose a destination subsection.' };
+      const months = [...new Set(source.items.map(item => item.item.date.slice(0, 7)))];
+      if (!months.length) months.push(target.months.size ? [...target.months.keys()].sort().at(-1) : source.month);
+      if (months.some(month => !month)) return { error: 'The copied content has no date to paste.' };
+      const prepared = new Map();
+      for (const month of months) {
+        const ready = await moneyMonthFor(`${month}-01`);
+        if (ready.error) return ready;
+        const sections = store.ownSections(ready.year, ready.monthIndex, target.property);
+        const found = sections.find(section => section.type === 'net' && section.name === target.name);
+        if (found && ExpenseStore.sectionKind(found) !== kind) return { error: `That month already has a different section called “${target.name}”.` };
+        if (!found && sections.some(section => section.name.toLowerCase() === target.name.toLowerCase())) return { error: `That month already has a section called “${target.name}”.` };
+        if (found?.closed) return { error: `“${target.name}” is closed in ${month}. Reopen it before pasting.` };
+        if (found?.topicMode && found.topicMode !== target.mode) return { error: `“${target.name}” already uses a different debit/credit mode.` };
+        if (found?.subsections.includes(category) && ExpenseStore.subsectionRole(found, category) !== CLOSE_TEXT[kind].role) {
+          return { error: `“${category}” counts differently in ${target.name}. Pick another subsection.` };
+        }
+        prepared.set(month, { ...ready, sections });
+      }
+      const changedSections = new Map();
+      for (const [month, location] of prepared) {
+        const home = moneySectionIn(location.sections, kind, target.name, target.mode);
+        if (home.error) return home;
+        if (!home.section.subsections.includes(category)) home.section.subsections.push(category);
+        (home.section.roles ||= {})[category] = CLOSE_TEXT[kind].role;
+        if (category !== window.LedgerBlueprints.DIRECT_SUBSECTION
+          && !(home.section.topicSubsections || []).some(entry => entry.side === side && entry.name === category)) {
+          (home.section.topicSubsections ||= []).push({ side, name: category });
+        }
+        changedSections.set(month, location);
+      }
+      for (const selected of source.items) {
+        const original = source.cut ? transactions.find(row => row.id === selected.item.id) : selected.item;
+        const item = source.cut ? original : { ...selected.item, id: newRowId() };
+        const sign = selected.side === side ? 1 : -1;
+        item.amount = Number(item.amount) * sign;
+        Object.assign(item, { property: target.property, section: target.name, category, type: 'net', moneyRole: CLOSE_TEXT[kind].role, moneySide: side });
+        delete item.moneyId;
+        delete item.moneyRef;
+        if (!source.cut) {
+          const notes = selected.notes.map(note => ({ ...note, id: newRowId(), parentId: item.id, property: target.property, section: target.name, category, type: 'net', amount: Number(note.amount) * sign }));
+          transactions.push(item, ...notes);
+        } else {
+          transactions.filter(note => note.parentId === item.id).forEach(note => {
+            note.amount = Number(note.amount) * sign;
+            Object.assign(note, { property: target.property, section: target.name, category, type: 'net' });
+          });
+        }
+      }
+      if (source.cut) {
+        const sourceMonths = new Set(source.items.map(item => item.item.date.slice(0, 7)));
+        if (!sourceMonths.size && source.month) sourceMonths.add(source.month);
+        for (const month of sourceMonths) {
+          const [year, monthIndex] = yearMonthOf(month);
+          const sections = store.ownSections(year, monthIndex, source.property);
+          const home = sections.find(section => section.type === 'net' && section.name === source.key.slice(source.key.indexOf('|') + 1));
+          if (!home) continue;
+          const sourceBox = moneyBoxes(source.kind).find(box => box.key === source.key);
+          const remainingOnSide = sourceBox?.rows.some(row => row.item.date.startsWith(month) && row.item.category === source.sub && row.side === source.side);
+          if (!remainingOnSide) {
+            home.topicSubsections = (home.topicSubsections || []).filter(entry => !(entry.side === source.side && entry.name === source.sub));
+            const remainingAnywhere = transactions.some(row => !row.parentId && row.property === source.property && row.type === 'net'
+              && row.date.startsWith(month) && row.section === home.name && row.category === source.sub);
+            if (!remainingAnywhere && !home.topicSubsections.some(entry => entry.name === source.sub)) {
+              home.subsections = home.subsections.filter(name => name !== source.sub);
+              delete home.roles?.[source.sub];
+            }
+          }
+          changedSections.set(month, { year, monthIndex, sections });
+        }
+      }
+      changedSections.forEach(({ year, monthIndex, sections }, month) => {
+        if (source.cut && source.key !== key) {
+          const [sourceYear, sourceMonth] = yearMonthOf(month);
+          const sourceSections = store.ownSections(sourceYear, sourceMonth, source.property);
+          if (sourceSections !== sections) trackSave(store.saveMonthSections(sourceYear, sourceMonth, source.property, sourceSections));
+        }
+        trackSave(store.saveMonthSections(year, monthIndex, target.property, sections));
+      });
+      saveTransactions();
+      if (source.cut) moneyTopicClipboard = null;
+      renderMoneyPage();
+      renderLedger();
+      return { message: `${source.cut ? 'Moved' : 'Pasted'} ${source.type} into “${target.name}”.` };
+    }
     const mpToday = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; };
     const realDateText = date => { const parts = String(date || '').split('-').map(Number); return /^\d{4}-\d{2}-\d{2}$/.test(date || '') && new Date(parts[0], parts[1] - 1, parts[2]).getMonth() === parts[1] - 1 && new Date(parts[0], parts[1] - 1, parts[2]).getDate() === parts[2]; };
     // What the sign of an amount means, per kind: the ledger's own convention (plus adds to the section, minus takes from it).
     const MP_HINT = {
-      lent: 'Amount: + lent, − got back', borrowed: 'Amount: + borrowed, − paid back',
-      hold: 'Amount: + held, − got back', savings: 'Amount: + saved, − withdrawn'
+      lent: 'Amount', borrowed: 'Amount', hold: 'Amount', savings: 'Amount'
     };
-    // One line, opened empty like the month's own add row: a date (a calendar opens when it is clicked), a description and an amount typed with its
-    // sign. Enter moves to the next field and saves from the last. Which subsection it goes in comes from where it was opened (right-click one).
-    function moneyEntryFormHtml(box, kind, sub = '') {
-      return `<form class="pp-add mp-form mp-line" data-mp-add="${escapeHtml(box.key)}" data-mp-sub="${escapeHtml(sub)}" data-mp-kind="${kind}" novalidate>
+    // Amounts are positive in the form; the chosen side and topic mode determine the stored sign.
+    function moneyEntryFormHtml(box, kind, sub = '', side = 'debit') {
+      return `<form class="pp-add mp-form mp-line" data-mp-add="${escapeHtml(box.key)}" data-mp-sub="${escapeHtml(sub)}" data-mp-kind="${kind}" data-mp-side="${side}" novalidate>
         <div class="pp-add-row">
           <input name="date" type="date" aria-label="Date" title="Click to pick the date">
           <input name="description" maxlength="80" autocomplete="off" placeholder="Description${sub ? ` (in ${escapeHtml(sub)})` : ''}" aria-label="Description">
           <input name="place" maxlength="60" autocomplete="off" placeholder="Comment" aria-label="Comment">
-          <input name="amount" type="text" inputmode="text" autocomplete="off" placeholder="${escapeHtml(MP_HINT[kind])}" aria-label="Amount" title="${escapeHtml(MP_HINT[kind])}">
+          <input name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Amount" aria-label="${side === 'debit' ? 'Debit' : 'Credit'} amount" title="Enter a positive amount">
           <button type="submit" class="primary-button pp-add-go" aria-label="Add"><i class="ti ti-check" aria-hidden="true"></i></button>
           <button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button>
         </div>
         <p class="settings-error" role="alert" hidden></p>
       </form>`;
     }
-    function moneySubFormHtml(box, kind) {
-      return `<form class="pp-add mp-form mp-line" data-mp-newsub="${escapeHtml(box.key)}" data-mp-kind="${kind}" novalidate>
+    function moneySubFormHtml(box, kind, side = 'debit') {
+      return `<form class="pp-add mp-form mp-line" data-mp-newsub="${escapeHtml(box.key)}" data-mp-kind="${kind}" data-mp-side="${side}" novalidate>
         <div class="pp-add-row">
           <input name="name" maxlength="40" autocomplete="off" placeholder="New subsection in ${escapeHtml(box.name)}" aria-label="New subsection">
           <button type="submit" class="primary-button pp-add-go" aria-label="Add"><i class="ti ti-check" aria-hidden="true"></i></button>
@@ -5036,7 +5178,9 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const { item, dir, amount } = row;
       const words = MP_WORDS[kind];
       const sign = Number(store.entryTotal(item.id)) < 0 ? -1 : 1;
-      const tag = item.moneyBuffer ? 'Buffer' : row.role === CLOSE_TEXT[kind].role ? (sign > 0 ? words.first : words.less) : (kind === 'lent' ? 'Written off' : kind === 'hold' ? 'Kept' : 'Lost');
+      const tag = item.moneyBuffer ? 'Buffer' : item.moneySide ? item.moneySide === 'debit' ? 'Debit' : 'Credit'
+        : row.role === CLOSE_TEXT[kind].role ? (sign > 0 ? words.first : words.less)
+          : kind === 'lent' ? 'Written off' : kind === 'hold' ? 'Kept' : 'Adjustment';
       const tone = dir === 'out' ? 'mp-out' : dir === 'in' ? 'mp-in' : '';
       const notes = transactions.filter(note => note.parentId === item.id).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.id).localeCompare(String(a.id)));
       const notesOpen = mpState.notesOpen[item.id] ?? mpState.noteForm === item.id;
@@ -5048,88 +5192,85 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         ? `<div class="mp-notes-details" data-mp-notes="${escapeHtml(item.id)}"${notesOpen ? '' : ' hidden'}>${noteDetail}</div>`
         : '';
       if (mpState.editing === item.id) {
-        const last = new Date(Number(item.date.slice(0, 4)), Number(item.date.slice(5, 7)), 0).getDate();
-        return `<form class="pp-row-form mp-row-form ${tone}" data-mp-edit="${escapeHtml(item.id)}" data-mp-kind="${kind}" novalidate>
-          <input name="day" data-day-input type="text" pattern="[0-9]*" maxlength="2" min="1" max="${last}" inputmode="numeric" autocomplete="off" value="${Number(item.date.slice(8, 10))}" aria-label="Day">
+        return `<form class="pp-row-form mp-row-form ${tone}" data-mp-edit="${escapeHtml(item.id)}" data-mp-kind="${kind}" data-mp-side="${row.side}" novalidate>
+          <input name="date" type="date" value="${escapeHtml(item.date)}" aria-label="Date">
           <input name="description" maxlength="80" autocomplete="off" value="${escapeHtml(item.description)}" aria-label="Description">
           <input name="place" maxlength="60" autocomplete="off" value="${escapeHtml(item.place || '')}" placeholder="Comment" aria-label="Comment">
-          <input name="amount" type="text" inputmode="text" autocomplete="off" value="${(sign * amount / 100).toFixed(2)}" aria-label="Amount" title="${escapeHtml(MP_HINT[kind])}">
+          <input name="amount" type="text" inputmode="decimal" autocomplete="off" value="${(amount / 100).toFixed(2)}" aria-label="Amount" title="Enter a positive amount">
           <button type="submit" class="primary-button pp-add-go" aria-label="Save"><i class="ti ti-check" aria-hidden="true"></i></button>
           <button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button>
           <button type="button" class="icon-button pp-danger" data-mp-delete="${escapeHtml(item.id)}" aria-label="Delete" title="Delete this entry"><i class="ti ti-trash" aria-hidden="true"></i></button>
           <p class="settings-error" role="alert" hidden></p></form>`;
       }
       return `<div class="mp-entry">
-        <div class="pp-row mp-row ${tone}${isViewer ? '' : ' is-editable'}" data-mp-row="${escapeHtml(item.id)}" data-mp-sub="${escapeHtml(item.category)}" data-mp-kind="${kind}" title="${isViewer ? '' : 'Double-click to change'}">
+        <div class="pp-row mp-row ${tone}${isViewer ? '' : ' is-editable'}" data-mp-row="${escapeHtml(item.id)}" data-mp-sub="${escapeHtml(item.category)}" data-mp-kind="${kind}" data-mp-side="${row.side}" title="${isViewer ? '' : 'Double-click to change'}">
           <time class="pp-date" datetime="${escapeHtml(item.date)}">${escapeHtml(ppDay(item.date))}</time>
           <span class="pp-what"><b>${escapeHtml(item.description)}</b>${notes.length ? `<button type="button" class="mp-note-toggle" data-mp-notes-toggle="${escapeHtml(item.id)}" aria-label="Toggle notes for ${escapeHtml(item.description)}" title="Show or hide notes"><i class="ti ti-notes" aria-hidden="true"></i></button>` : ''}${item.place ? `<em class="pp-comment">${escapeHtml(item.place)}</em>` : ''}<i class="pp-split">${escapeHtml(tag)}</i></span>
           <span class="pp-due"><b>${escapeHtml(exactMoney(amount, box.property))}</b></span>
         </div>${notesPanel}
       </div>`;
     }
-    function moneyBoxHtml(box, kind) {
+    function moneyBoxHtml(box, kind = box.kind) {
       const money = minor => escapeHtml(exactMoney(minor, box.property));
-      const direct = window.LedgerBlueprints.DIRECT_SUBSECTION;
+      const balance = `${box.balance < 0 ? '−' : ''}${money(Math.abs(box.balance))}`;
       const newest = (a, b) => String(b.item.date).localeCompare(String(a.item.date)) || String(b.item.id).localeCompare(String(a.item.id));
-      const groups = [...box.subs.values()].sort((a, b) => (b.name === direct) - (a.name === direct));
-      const flowRows = direction => groups.map(sub => {
-        const rows = box.rows.filter(row => row.dir === direction && row.item.category === sub.name).sort(newest);
-        if (sub.name === direct) return rows.map(row => moneyRowHtml(row, box, kind)).join('');
-        const subKey = `${kind}|${box.key}|${direction}|${sub.name}`;
-        if (!rows.length) {
-          const baseDirection = moneyDir(1, kind, true);
-          return direction === baseDirection && sub.role === CLOSE_TEXT[kind].role
-            ? `<details class="mp-flow-sub" data-mp-subsection="${escapeHtml(subKey)}" data-mp-sub="${escapeHtml(sub.name)}"${mpState.subOpen[subKey] === false ? '' : ' open'}><summary class="mp-flow-subhead"><i class="ti ti-chevron-right ledger-type-caret" aria-hidden="true"></i><strong>${escapeHtml(sub.name)}</strong><b>${money(0)}</b></summary><div class="mp-flow-sub-rows"></div></details>`
-            : '';
-        }
-        const total = rows.reduce((sum, row) => sum + row.amount, 0);
-        return `<details class="mp-flow-sub" data-mp-subsection="${escapeHtml(subKey)}" data-mp-sub="${escapeHtml(sub.name)}"${mpState.subOpen[subKey] === false ? '' : ' open'}><summary class="mp-flow-subhead"><i class="ti ti-chevron-right ledger-type-caret" aria-hidden="true"></i><strong>${escapeHtml(sub.name)}</strong><b>${money(total)}</b></summary><div class="mp-flow-sub-rows">${rows.map(row => moneyRowHtml(row, box, kind)).join('')}</div></details>`;
-      }).join('');
-      const page = MONEY_PAGES[kind];
-      const lane = (direction, label, total) => {
-        const flowKey = `${kind}|${box.key}|${direction}`;
-        const isOpen = mpState.flowOpen[flowKey] !== false;
-        return `<details class="mp-flow-lane mp-${direction}" data-mp-flow="${escapeHtml(flowKey)}"${isOpen ? ' open' : ''}>
-          <summary><i class="ti ti-chevron-right ledger-type-caret" aria-hidden="true"></i><strong>${escapeHtml(label)}</strong><span class="mp-flow-total">${money(total)}</span></summary>
-          <div class="mp-flow-rows">${flowRows(direction) || '<p class="mp-flow-empty">No entries</p>'}</div>
-        </details>`;
-      };
-      const adjustments = box.rows.filter(row => !row.dir).sort(newest);
-      const baseDirection = page.baseDir;
-      const returnDirection = baseDirection === 'out' ? 'in' : 'out';
-      const directions = [baseDirection, returnDirection];
-      const body = box.rows.length
-        ? `<div class="mp-flow-pair">${directions.map(direction => lane(direction, page[direction], direction === 'out' ? box.out : box.inn)).join('')}</div>${adjustments.length ? `<section class="mp-adjustments"><h4>Other adjustments</h4>${adjustments.map(row => moneyRowHtml(row, box, kind)).join('')}</section>` : ''}`
-        : '<p class="pp-none">No entries yet.</p>';
-      const open = mpState.form === box.key && mpState.formKind === kind;
       const renaming = mpState.renaming === box.key && mpState.renamingKind === kind;
-      const subFormOpen = mpState.subFor === box.key && mpState.subKind === kind;
-      return `<section class="ledger-panel ${regions[box.property]?.color || ''} pp-box mp-box${box.settled ? ' is-settled' : ''}" data-mp-key="${escapeHtml(box.key)}" data-mp-kind="${kind}">
-        <header class="ledger-panel-head">
-          ${renaming ? `<form class="pp-rename" data-mp-rename="${escapeHtml(box.key)}" data-mp-kind="${kind}" novalidate><input name="name" maxlength="40" autocomplete="off" value="${escapeHtml(box.name)}" aria-label="New name"><button type="submit" class="primary-button pp-add-go" aria-label="Save the name"><i class="ti ti-check" aria-hidden="true"></i></button><button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button></form>`
-            : `<h3>${escapeHtml(box.name)} <small>${escapeHtml(regions[box.property]?.code || box.property)}</small>${box.closed ? '<span class="mp-cleared-tag">Closed</span>' : box.settled ? '<span class="mp-cleared-tag">Cleared</span>' : ''}${isViewer ? '' : `<button type="button" class="quiet-button mp-card-state" data-mp-card-state="${escapeHtml(box.key)}" data-mp-kind="${kind}" data-mp-closed="${box.closed ? 'true' : 'false'}" aria-label="${box.closed ? 'Reopen' : 'Close'} ${escapeHtml(box.name)}" title="${box.closed ? 'Reopen this card' : 'Close this card'}"><i class="ti ti-${box.closed ? 'lock-open' : 'lock'}" aria-hidden="true"></i>${box.closed ? 'Reopen' : 'Close'}</button><button type="button" class="pp-name-pen" data-mp-rename-open="${escapeHtml(box.key)}" aria-label="Rename ${escapeHtml(box.name)}" title="Rename (in every month)"><i class="ti ti-pencil" aria-hidden="true"></i></button><button type="button" class="mp-card-delete" data-mp-delete-card="${escapeHtml(box.key)}" data-mp-kind="${kind}" aria-label="Delete ${escapeHtml(box.name)} card" title="Delete this card and its entries"><i class="ti ti-trash" aria-hidden="true"></i></button>`}</h3>`}
-          <div class="ledger-totals pp-totals">
-            <span class="mp-out" title="${escapeHtml(page.out)}">${money(box.out)}</span>
-            <span class="mp-in group-start" title="${escapeHtml(page.in)}">${money(box.inn)}</span>
+      const sides = ['debit', 'credit'].map(side => {
+        const sideName = side === 'debit' ? 'Debit' : 'Credit';
+        const sideKey = `${kind}|${box.key}|${side}`;
+        const direct = window.LedgerBlueprints.DIRECT_SUBSECTION;
+        const groups = new Map([...box.sideSubs[side]].filter(([name]) => name !== direct));
+        box.rows.filter(row => row.side === side).forEach(row => {
+          if (row.item.category !== direct && !groups.has(row.item.category)) groups.set(row.item.category, { name: row.item.category, role: row.role });
+        });
+        const body = [...groups.values()].map(sub => {
+          const rows = box.rows.filter(row => row.side === side && row.item.category === sub.name).sort(newest);
+          const subKey = `${kind}|${box.key}|${side}|${sub.name}`;
+          const formInSub = mpState.form === box.key && mpState.formKind === kind && mpState.formSide === side && mpState.formSub === sub.name;
+          return `<details class="mp-flow-sub" data-mp-subsection="${escapeHtml(subKey)}" data-mp-sub="${escapeHtml(sub.name)}"${mpState.subOpen[subKey] === true || formInSub ? ' open' : ''}>
+            <summary class="mp-flow-subhead"><i class="ti ti-chevron-right ledger-type-caret" aria-hidden="true"></i><strong>${escapeHtml(sub.name)}</strong><b>${money(rows.reduce((sum, row) => sum + row.amount, 0))}</b></summary>
+            <div class="mp-flow-sub-rows">${formInSub ? moneyEntryFormHtml(box, kind, sub.name, side) : ''}${rows.map(row => moneyRowHtml(row, box, kind)).join('') || '<p class="mp-flow-empty">No entries</p>'}</div>
+          </details>`;
+        }).join('');
+        const formOpen = mpState.form === box.key && mpState.formKind === kind && mpState.formSide === side;
+        const subFormOpen = mpState.subFor === box.key && mpState.subKind === kind && mpState.subSide === side;
+        const sideOpen = mpState.flowOpen[sideKey] === true || formOpen || subFormOpen;
+        const directRows = box.rows.filter(row => row.side === side && row.item.category === direct).sort(newest);
+        const directForm = formOpen && !mpState.formSub ? moneyEntryFormHtml(box, kind, '', side) : '';
+        return `<details class="mp-topic-side" data-topic-side="${side}" data-mp-side-key="${escapeHtml(sideKey)}"${sideOpen ? ' open' : ''}>
+          <summary class="mp-topic-side-head"><i class="ti ti-chevron-right ledger-type-caret" aria-hidden="true"></i><strong>${sideName}</strong><span class="mp-side-total ${side === 'debit' ? 'mp-sum-debit' : 'mp-sum-credit'}">${money(box[side])}</span></summary>
+          <div class="mp-topic-content">
+          ${directForm}
+          ${subFormOpen ? moneySubFormHtml(box, kind, side) : ''}
+          ${directRows.map(row => moneyRowHtml(row, box, kind)).join('')}
+          ${body}
+          ${!directRows.length && !body && !formOpen && !subFormOpen ? '<p class="mp-flow-empty">No entries</p>' : ''}
           </div>
-          <span class="pp-bal balance" title="${box.settled ? 'Settled: nothing is open' : 'Still open'}">${box.settled ? '0' : money(box.balance)}</span>
+        </details>`;
+      }).join('');
+      return `<section class="ledger-panel ${regions[box.property]?.color || ''} pp-box mp-box${box.closed ? ' is-topic-closed' : ''}" data-mp-key="${escapeHtml(box.key)}" data-mp-kind="${kind}">
+        <header class="ledger-panel-head">
+          <div class="mp-topic-headline">
+            ${renaming ? `<form class="pp-rename" data-mp-rename="${escapeHtml(box.key)}" data-mp-kind="${kind}" novalidate><input name="name" maxlength="40" autocomplete="off" value="${escapeHtml(box.name)}" aria-label="New name"><button type="submit" class="primary-button pp-add-go" aria-label="Save the name"><i class="ti ti-check" aria-hidden="true"></i></button><button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button></form>`
+              : `<h3>${escapeHtml(box.name)} <small>${escapeHtml(regions[box.property]?.code || box.property)}</small>${isViewer ? '' : `<button type="button" class="quiet-button mp-card-state" data-mp-card-state="${escapeHtml(box.key)}" data-mp-kind="${kind}" data-mp-closed="${box.closed ? 'true' : 'false'}" aria-label="${box.closed ? 'Reopen' : 'Close'} ${escapeHtml(box.name)}" title="${box.closed ? 'Reopen this topic' : 'Close this topic'}"><i class="ti ti-${box.closed ? 'lock-open' : 'lock'}" aria-hidden="true"></i></button>`}</h3>`}
+            <div class="mp-topic-totals" aria-label="Topic totals">
+              <span title="Debit" aria-label="Debit"><b class="mp-sum-debit">${money(box.debit)}</b></span>
+              <span title="Credit" aria-label="Credit"><b class="mp-sum-credit">${money(box.credit)}</b></span>
+              <span title="Balance" aria-label="Balance"><b class="mp-sum-balance">${balance}</b></span>
+            </div>
+          </div>
         </header>
-        ${open ? moneyEntryFormHtml(box, kind, mpState.formSub) : ''}
-        ${subFormOpen ? moneySubFormHtml(box, kind) : ''}
-        <div class="pp-list">${body}</div>
+        <div class="mp-topic-sections">${sides}</div>
       </section>`;
     }
-    function moneyNewPaneHtml(kind, allKinds = false) {
+    function moneyNewPaneHtml() {
       const options = Object.entries(regions).sort((a, b) => (a[1].order ?? 0) - (b[1].order ?? 0)).map(([key, region]) => `<option value="${escapeHtml(key)}">${escapeHtml(region.code || key)}</option>`).join('');
-      const kinds = Object.keys(MONEY_PAGES);
-      const kindSelect = allKinds ? `<select name="kind" aria-label="Money type">${kinds.map(item => `<option value="${item}"${item === kind ? ' selected' : ''}>${escapeHtml(MONEY_PAGES[item].title)}</option>`).join('')}</select>` : `<input type="hidden" name="kind" value="${kind}">`;
-      return `<section class="ledger-panel pp-box pp-newbox"><header class="ledger-panel-head"><h3>New ${escapeHtml(MONEY_PAGES[kind].title.toLowerCase())} section</h3></header>
+      return `<section class="ledger-panel pp-box pp-newbox"><header class="ledger-panel-head"><h3>New topic</h3></header>
         <form class="pp-add mp-new" data-mp-new novalidate>
           <div class="pp-add-row">
-            ${kindSelect}
+            <select name="mode" aria-label="Topic accounting" required><option value="outgoing">Outgoing: savings, lending, or held money</option><option value="borrowed">Borrowed: money received as a loan</option></select>
             <select name="currency" aria-label="Currency" required><option value="" disabled selected>Choose currency</option>${options}</select>
-            <input name="name" maxlength="40" autocomplete="off" placeholder="${escapeHtml(MONEY_PAGES[kind].name)}" aria-label="Name">
-            <input name="date" type="date" aria-label="Month it starts in" title="Click to pick the date">
+            <input name="name" maxlength="40" autocomplete="off" placeholder="Topic name" aria-label="Topic name">
             <button type="submit" class="primary-button pp-add-go" aria-label="Add"><i class="ti ti-check" aria-hidden="true"></i></button>
             <button type="button" class="icon-button" data-mp-cancel aria-label="Cancel"><i class="ti ti-x" aria-hidden="true"></i></button>
           </div>
@@ -5137,89 +5278,36 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         </form></section>`;
     }
     function renderMoneyPage() {
-      const kind = mpState.kind;
-      const allKinds = kind === 'all';
-      const state = renderState();
       const boxesEl = document.querySelector('#mp-boxes');
       if (!boxesEl) return [];
-      const openCategories = new Map([...boxesEl.querySelectorAll('.ledger-cat')].map(item => [item.dataset.key, item.open]));
-      const openSections = new Map([...boxesEl.querySelectorAll('details.ledger-type-section:not(.is-group)')].map(item => [item.dataset.key, item.open]));
-      const openGroups = new Map([...boxesEl.querySelectorAll('details.ledger-type-section.is-group')].map(item => [item.dataset.key, item.open]));
-      const years = store.yearIds().map(Number).sort((a, b) => b - a);
-      const blocks = [];
-      let sectionCount = 0;
-      years.forEach(year => {
-        const months = ledgerRenderer.monthOrder(year);
-        const thisMonth = currentMonth.getFullYear() === year ? currentMonth.getMonth() : -1;
-        if (thisMonth >= 0 && !months.includes(thisMonth) && store.monthNode(year, thisMonth)) months.unshift(thisMonth);
-        months.forEach(monthIndex => {
-          const mKey = keyOf(year, monthIndex);
-          const currencies = store.monthCurrencies(year, monthIndex);
-          const filtered = currencies.map(property => {
-            const country = store.country(year, monthIndex, property);
-            const sections = Object.fromEntries(Object.entries(country.sections).filter(([, section]) => {
-              const sectionKind = section._meta.type === 'net' ? ExpenseStore.sectionKind({ type: 'net', kind: section._meta.kind }) : '';
-              if (!MONEY_PAGES[sectionKind] || (!allKinds && sectionKind !== kind)) return false;
-              sectionCount += 1;
-              return true;
-            }));
-            return { property, country: { ...country, sections } };
-          });
-          const visible = filtered.filter(() => currencies.length > 0);
-          if (!visible.length) return;
-          const today = new Date();
-          const isFuture = new Date(year, monthIndex, 1) > today;
-          const panelsHtml = visible.map(({ country }) => B().CurrencyPanel(country, { year, monthIndex }, state, ledgerCtx)).join('');
-          const summaryHtml = ledgerRenderer.monthSummary(year, monthIndex, currencies, isFuture);
-          const monthHtml = B().MonthBlock({
-            mKey,
-            label: monthLabel(new Date(year, monthIndex, 1)),
-            name: ExpenseStore.MONTH_NAMES[monthIndex],
-            open: mpState.monthOpen?.[mKey] !== false,
-            isNow: year === today.getFullYear() && monthIndex === today.getMonth(),
-            isFuture,
-            isEmpty: !store.monthNode(year, monthIndex)?.metadata.entries,
-            summaryHtml,
-            panelsHtml: mpState.monthOpen?.[mKey] === false ? '' : panelsHtml,
-            single: visible.length <= 1
-          }).replace('data-toggle-month=', 'data-money-month-toggle=');
-          blocks.push(monthHtml);
-        });
-      });
-      document.querySelectorAll('.mp-kinds [data-mp-kind]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mpKind === kind)));
-      document.querySelector('#mp-new').innerHTML = !isViewer && mpState.adding ? moneyNewPaneHtml(mpState.addingKind || (allKinds ? 'lent' : kind), allKinds) : '';
+      const boxes = moneyBoxes();
+      document.querySelector('#mp-new').innerHTML = !isViewer && mpState.adding ? moneyNewPaneHtml() : '';
       const addCard = document.querySelector('[data-mp-add-card]');
       if (addCard) {
         addCard.hidden = isViewer;
         addCard.setAttribute('aria-expanded', String(Boolean(mpState.adding)));
       }
-      boxesEl.innerHTML = blocks.join('');
-      boxesEl.querySelectorAll('.ledger-cat').forEach(item => {
-        if (openCategories.get(item.dataset.key)) item.open = true;
-      });
-      boxesEl.querySelectorAll('details.ledger-type-section:not(.is-group)').forEach(item => {
-        if (openSections.get(item.dataset.key)) item.open = true;
-      });
-      boxesEl.querySelectorAll('details.ledger-type-section.is-group').forEach(item => {
-        if (openGroups.get(item.dataset.key)) item.open = true;
-      });
+      boxesEl.innerHTML = boxes.map(box => moneyBoxHtml(box)).join('');
       const empty = document.querySelector('#mp-empty');
-      empty.hidden = sectionCount > 0;
-      empty.textContent = allKinds ? 'No money sections yet. Add one from a month card.' : MONEY_PAGES[kind].none;
+      empty.hidden = boxes.length > 0;
+      empty.textContent = 'No topics yet. Add a topic to start tracking money.';
       markPicks();
-      return blocks;
+      return boxes;
     }
     // The section of a kind in one month, made if it is not there: the same name and kind the page's box has, so the month card shows it too.
     // Returns { section } or { error }.
-    function moneySectionIn(sections, kind, name) {
+    function moneySectionIn(sections, kind, name, topicMode = '') {
       const found = sections.find(item => item.type === 'net' && item.name === name);
+      const mode = topicMode || found?.topicMode || (kind === 'borrowed' ? 'borrowed' : 'outgoing');
       if (found) {
         if (ExpenseStore.sectionKind(found) !== kind) return { error: `That month already has a different section called “${name}”.` };
         if (found.closed) return { error: `“${name}” is closed in that month. Reopen it to add to it.` };
+        if (topicMode && found.topicMode && found.topicMode !== topicMode) return { error: `“${name}” already uses a different debit/credit mode.` };
+        found.topicMode ||= mode;
         return { section: found };
       }
       if (sections.some(item => item.name.toLowerCase() === name.toLowerCase())) return { error: `That month already has a section called “${name}”.` };
-      const made = { name, type: 'net', kind, block: true, subsections: [], roles: {}, calc: ExpenseStore.defaultCalc(kind) };
+      const made = { name, type: 'net', kind, topicMode: mode, block: true, subsections: [], topicSubsections: [], roles: {}, calc: ExpenseStore.defaultCalc(kind) };
       sections.push(made);
       return { section: made };
     }
@@ -5232,9 +5320,10 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       return { year, monthIndex };
     }
     // Makes a new section (a person, a scheme) in the month the date falls in, under the kind's own block there.
-    async function moneyCreateSection({ property, name, date, kind = mpState.kind }) {
+    async function moneyCreateSection({ property, name, date = mpToday(), kind = 'lent', mode = kind === 'borrowed' ? 'borrowed' : 'outgoing' }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
       if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
+      if (!['outgoing', 'borrowed'].includes(mode) || (mode === 'borrowed') !== (kind === 'borrowed')) return { error: 'Choose a valid topic accounting mode.' };
       if (!Object.hasOwn(regions, property)) return { error: 'Choose a currency.' };
       const clean = ExpenseStore.safeKey(String(name || '').trim().replace(/\s+/g, ' '));
       if (!clean) return { error: 'Type a name first.' };
@@ -5243,15 +5332,17 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const sections = store.ownSections(month.year, month.monthIndex, property);
       if (moneyBoxByKey(kind, `${property}|${clean}`)?.closed) return { error: `“${clean}” is closed. Reopen it before adding entries.` };
       const already = sections.some(item => item.type === 'net' && item.name === clean && ExpenseStore.sectionKind(item) === kind);
-      const made = moneySectionIn(sections, kind, clean);
+      const made = moneySectionIn(sections, kind, clean, mode);
       if (made.error) return made;
+      made.section.topicSubsections ||= [];
       trackSave(store.saveMonthSections(month.year, month.monthIndex, property, sections));
-      return { message: already ? `“${clean}” is already in ${monthLabel(new Date(month.year, month.monthIndex, 1))}.` : `Added “${clean}” to ${monthLabel(new Date(month.year, month.monthIndex, 1))}.`, key: `${property}|${clean}` };
+      return { message: already ? `“${clean}” is already a topic.` : `Added the topic “${clean}”.`, key: `${property}|${clean}`, kind };
     }
     // Adds an entry to a box: in the month its date falls in, in the section of the same name there (made if need be), in a subsection of its
     // own if one is named. `amount` is signed, in minor units: plus adds to the section (lent, borrowed, held, saved), minus takes from it.
-    async function moneyAddEntry({ key, date, description, place = '', amount, choice = '', typed = '', kind = mpState.kind }) {
+    async function moneyAddEntry({ key, date, description, place = '', amount, choice = '', typed = '', side = '', kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      kind = moneyKindForTopic(kind, key);
       if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
       const cash = CLOSE_TEXT[kind].role;
       const at = key.indexOf('|');
@@ -5260,58 +5351,96 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       if (moneyBoxByKey(kind, key)?.closed) return { error: `“${name}” is closed. Reopen it before adding entries.` };
       if (!date) return { error: 'Pick the date.' };
       if (!description) return { error: 'Enter a description.' };
-      if (!Number.isFinite(amount) || amount === 0) return { error: 'Enter the amount (with a − when it takes from the balance).' };
+      if (!Number.isFinite(amount) || amount === 0) return { error: 'Enter an amount.' };
+      if (side && !['debit', 'credit'].includes(side)) return { error: 'Choose Debit or Credit.' };
       const month = await moneyMonthFor(date);
       if (month.error) return month;
       const direct = window.LedgerBlueprints.DIRECT_SUBSECTION;
       const category = choice === NEW_SECTION ? ExpenseStore.safeKey(String(typed || '').trim()) : (choice || direct);
       if (!category) return { error: 'Name the new subsection.' };
       const sections = store.ownSections(month.year, month.monthIndex, property);
-      const home = moneySectionIn(sections, kind, name);
+      const box = moneyBoxByKey(kind, key);
+      const mode = box?.mode || (kind === 'borrowed' ? 'borrowed' : 'outgoing');
+      const signedAmount = side
+        ? Math.abs(amount) * ((mode === 'borrowed' ? side === 'credit' : side === 'debit') ? 1 : -1)
+        : amount;
+      const home = moneySectionIn(sections, kind, name, mode);
       if (home.error) return home;
       const { section } = home;
       if (section.subsections.includes(category) && ExpenseStore.subsectionRole(section, category) !== cash) return { error: `“${category}” counts differently in ${name}. Pick another subsection.` };
       if (!section.subsections.includes(category)) section.subsections.push(category);
       (section.roles ||= {})[category] = cash;
-      const entry = { id: newRowId(), property, date, section: name, category, description, place: String(place || '').trim(), amount, type: 'net', moneyRole: cash };
+      if (side && category !== window.LedgerBlueprints.DIRECT_SUBSECTION
+        && !(section.topicSubsections || []).some(sub => sub.side === side && sub.name === category)) {
+        (section.topicSubsections ||= []).push({ side, name: category });
+      }
+      const entry = { id: newRowId(), property, date, section: name, category, description, place: String(place || '').trim(), amount: signedAmount, type: 'net', moneyRole: cash, ...(side ? { moneySide: side } : {}) };
       transactions.push(entry);
-      if (kind === 'hold' && amount < 0) syncHoldIncome(entry);
+      if (kind === 'hold' && signedAmount < 0) syncHoldIncome(entry);
       trackSave(store.saveMonthSections(month.year, month.monthIndex, property, sections));
       saveTransactions();
       return { message: `Added “${description}” to ${name}.` };
     }
     // Adds a subsection to a box, in the section of the month it last has entries in (other months get it when an entry is added there).
-    async function moneyAddSubsection({ key, name, kind = mpState.kind }) {
+    async function moneyAddSubsection({ key, name, kind = mpState.kind, side = 'debit' }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      kind = moneyKindForTopic(kind, key);
       if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
+      if (!['debit', 'credit'].includes(side)) return { error: 'Choose Debit or Credit.' };
       const clean = ExpenseStore.safeKey(String(name || '').trim().replace(/\s+/g, ' '));
       if (!clean || clean === window.LedgerBlueprints.DIRECT_SUBSECTION) return { error: 'Type a name first.' };
       const box = moneyBoxByKey(kind, key);
       if (!box) return { error: 'That section could not be found.' };
       if (box.closed) return { error: `“${box.name}” is closed. Reopen it before adding a subsection.` };
-      if (box.subs.has(clean)) return { error: `“${clean}” is already in ${box.name}.` };
+      if (box.sideSubs[side].has(clean)) return { error: `“${clean}” is already in ${box.name} ${side}.` };
       const latest = [...box.months.keys()].sort().pop();
       const [year, monthIndex] = yearMonthOf(latest);
       const sections = store.ownSections(year, monthIndex, box.property);
       const home = moneySectionIn(sections, kind, box.name);
       if (home.error) return home;
-      home.section.subsections.push(clean);
+      if (!home.section.subsections.includes(clean)) home.section.subsections.push(clean);
       (home.section.roles ||= {})[clean] = CLOSE_TEXT[kind].role;
+      (home.section.topicSubsections ||= []).push({ side, name: clean });
       trackSave(store.saveMonthSections(year, monthIndex, box.property, sections));
       return { message: `Added the subsection “${clean}” to ${box.name}.` };
     }
-    function moneyEdit({ id, day, description, place = '', amount, kind = mpState.kind }) {
+    async function moneyEdit({ id, date = '', day, description, place = '', amount, side = '', kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
       const item = transactions.find(row => row.id === id && !row.parentId);
       if (!item) return { error: 'That entry could not be found.' };
+      kind = moneyKindForTopic(kind, `${item.property}|${item.section}`);
       if (!description) return { error: 'Enter a description.' };
       if (!Number.isFinite(amount) || amount === 0) return { error: 'Enter the amount (with a − when it takes from the balance).' };
-      const date = dateFromForm({ day: { value: String(day) } }, item.date.slice(0, 7));
-      if (!date) return { error: 'Enter a day within the month (0 for no date).' };
-      if (transactions.some(row => row.parentId === item.id) && amount !== Number(store.entryTotal(item.id))) return { error: 'This entry amount is made from its notes. Edit the notes instead.' };
-      // An explanation (written off, kept) has no direction: it stays above zero.
-      const cash = item.moneyRole ? item.moneyRole === CLOSE_TEXT[kind].role : true;
-      Object.assign(item, { date, description, place: String(place || '').trim(), amount: cash ? amount : Math.abs(amount) });
+      const nextDate = date ? (realDateText(date) ? date : '') : dateFromForm({ day: { value: String(day) } }, item.date.slice(0, 7));
+      if (!nextDate) return { error: date ? 'Choose a valid date.' : 'Enter a day within the month (0 for no date).' };
+      const box = moneyBoxByKey(kind, `${item.property}|${item.section}`);
+      const mode = box?.mode || (kind === 'borrowed' ? 'borrowed' : 'outgoing');
+      const actualSide = side || item.moneySide || '';
+      if (actualSide && !['debit', 'credit'].includes(actualSide)) return { error: 'Choose Debit or Credit.' };
+      if (actualSide && amount < 0) return { error: 'Enter a positive amount.' };
+      const signedAmount = actualSide
+        ? Math.abs(amount) * ((mode === 'borrowed' ? actualSide === 'credit' : actualSide === 'debit') ? 1 : -1)
+        : item.moneyRole ? (item.moneyRole === CLOSE_TEXT[kind].role ? amount : Math.abs(amount)) : amount;
+      if (transactions.some(row => row.parentId === item.id) && signedAmount !== Number(store.entryTotal(item.id))) return { error: 'This entry amount is made from its notes. Edit the notes instead.' };
+      const oldMonth = item.date.slice(0, 7);
+      const newMonth = nextDate.slice(0, 7);
+      if (newMonth !== oldMonth) {
+        const [year, monthIndex] = yearMonthOf(newMonth);
+        if (!store.year(year)) return { error: `${year} is not set up yet. Set it up in Year settings first.` };
+        try { await store.ensureMonth(year, monthIndex); } catch (problem) { return { error: 'Could not load that month. Try again.' }; }
+        const sections = store.ownSections(year, monthIndex, item.property);
+        const home = moneySectionIn(sections, kind, item.section, mode);
+        if (home.error) return home;
+        if (!home.section.subsections.includes(item.category)) home.section.subsections.push(item.category);
+        (home.section.roles ||= {})[item.category] = item.moneyRole || CLOSE_TEXT[kind].role;
+        if (actualSide && item.category !== window.LedgerBlueprints.DIRECT_SUBSECTION
+          && !(home.section.topicSubsections || []).some(sub => sub.side === actualSide && sub.name === item.category)) {
+          (home.section.topicSubsections ||= []).push({ side: actualSide, name: item.category });
+        }
+        trackSave(store.saveMonthSections(year, monthIndex, item.property, sections));
+      }
+      Object.assign(item, { date: nextDate, description, place: String(place || '').trim(), amount: signedAmount });
+      if (actualSide) item.moneySide = actualSide;
       delete item.formula;
       if (kind === 'hold') syncHoldIncome(item);
       saveTransactions();
@@ -5319,13 +5448,15 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     }
     function moneySaveNote({ parentId, noteId = '', date, description, place = '', amount, kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      const source = transactions.find(item => item.id === parentId && !item.parentId);
+      if (source) kind = moneyKindForTopic(kind, `${source.property}|${source.section}`);
       if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
       const parent = transactions.find(item => item.id === parentId && !item.parentId);
       if (!parent || parent.type !== 'net') return { error: 'That Money entry could not be found.' };
       const box = moneyBoxByKey(kind, `${parent.property}|${parent.section}`);
       if (!box || !box.rows.some(row => row.item.id === parent.id)) return { error: 'That Money entry could not be found.' };
       if (box.closed) return { error: `“${box.name}” is closed. Reopen it before changing notes.` };
-      if (!realDateText(date) || date.slice(0, 7) !== parent.date.slice(0, 7)) return { error: 'Choose a note date in the same month as its entry.' };
+      if (!realDateText(date)) return { error: 'Choose a valid note date.' };
       const clean = String(description || '').trim();
       if (!clean) return { error: 'Enter the note description.' };
       if (!Number.isFinite(amount)) return { error: 'Enter a valid note amount.' };
@@ -5352,6 +5483,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     // Renames a box in every month it has a section in (and the entries in them), unless the new name is already taken in one of those months.
     async function moneyRename({ key, to, kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      kind = moneyKindForTopic(kind, key);
       if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
       const at = key.indexOf('|');
       const property = key.slice(0, at);
@@ -5379,13 +5511,12 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     }
     function moneySetCardClosed({ key, kind = mpState.kind, closed }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      kind = moneyKindForTopic(kind, key);
       if (!MONEY_PAGES[kind] || typeof closed !== 'boolean') return { error: 'Choose a money type and a valid card state.' };
       const box = moneyBoxByKey(kind, key);
       if (!box) return { error: 'That Money card could not be found.' };
       if (box.closed === closed) return { message: `“${box.name}” is already ${closed ? 'closed' : 'open'}.` };
-      if (closed && box.balance !== 0 && !window.confirm(`“${box.name}” still has ${formatMoney(Math.abs(box.balance), box.property)} outstanding.\n\nClose the card anyway? Its balance and entries will stay; you can reopen it later.`)) {
-        return { cancelled: true };
-      }
+      if (closed && box.balance !== 0) return { requiresChoice: true };
       box.months.forEach((section, mKey) => {
         if (closed) {
           section.closed = true;
@@ -5406,8 +5537,140 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       showToast(closed ? `Closed “${box.name}”.` : `Reopened “${box.name}”.`);
       return { message: `${closed ? 'Closed' : 'Reopened'} “${box.name}”.` };
     }
+    let topicCloseState = null;
+    function topicCloseChoices(box) {
+      if (box.balance > 0) return box.mode === 'borrowed'
+        ? [
+          ['repaid', 'Record as repaid (Debit; no income or expense)'],
+          ['forgive', 'Forgive the remainder (record as income)'],
+          ['keep', 'Close tracking only; keep the balance']
+        ]
+        : [
+          ['returned', 'Record as returned (Credit; no income or expense)'],
+          ['writeoff', 'Write off as a loss (record as expense)'],
+          ['keep', 'Close tracking only; keep the balance']
+        ];
+      return box.mode === 'borrowed'
+        ? [
+          ['expense', 'Record the overpayment or interest as expense'],
+          ['income', 'Record a bonus or refund as income'],
+          ['keep', 'Close tracking only; keep the balance']
+        ]
+        : [
+          ['income', 'Record excess received as income (interest or bonus)'],
+          ['expense', 'Record it as expense'],
+          ['keep', 'Close tracking only; keep the balance']
+        ];
+    }
+    function openMoneyTopicClose({ key, kind }) {
+      if (isViewer) return viewOnly();
+      kind = moneyKindForTopic(kind, key);
+      const box = moneyBoxByKey(kind, key);
+      if (!box) return showToast('That Money topic could not be found.');
+      if (box.closed) return moneySetCardClosed({ key, kind, closed: false });
+      topicCloseState = { key, kind };
+      const dialog = document.querySelector('#topic-close-dialog');
+      const form = document.querySelector('#topic-close-form');
+      const choices = topicCloseChoices(box);
+      form.elements.date.value = mpToday();
+      form.elements.treatment.innerHTML = choices.map(([value, label]) => `<option value="${value}">${escapeHtml(label)}</option>`).join('');
+      form.elements.treatment.value = choices[0][0];
+      document.querySelector('#topic-close-where').textContent = `${regions[box.property]?.code || box.property} · ${box.name}`;
+      document.querySelector('#topic-close-title').textContent = `Close “${box.name}”?`;
+      document.querySelector('#topic-close-summary').textContent = `${box.mode === 'borrowed' ? 'Credit minus Debit' : 'Debit minus Credit'} leaves ${formatMoney(Math.abs(box.balance), box.property)} ${box.balance < 0 ? 'in the opposite direction' : 'outstanding'}. Choose how to classify it; closing is allowed without bringing the balance to zero.`;
+      document.querySelector('#topic-close-error').hidden = true;
+      dialog.showModal();
+    }
+    async function saveMoneyTopicClose(form) {
+      if (isViewer) return viewOnly();
+      const error = document.querySelector('#topic-close-error');
+      const fail = message => { error.textContent = message; error.hidden = false; };
+      const box = topicCloseState && moneyBoxByKey(topicCloseState.kind, topicCloseState.key);
+      if (!box) return fail('That Money topic could not be found. Reopen the page and try again.');
+      const date = form.elements.date.value;
+      if (!realDateText(date)) return fail('Choose a valid date for the closing adjustment.');
+      const lastEntry = box.rows.reduce((latest, row) => latest < row.item.date ? row.item.date : latest, '');
+      if (lastEntry && date < lastEntry) return fail('The closing adjustment cannot be dated before the topic’s latest entry.');
+      const treatment = form.elements.treatment.value;
+      if (!topicCloseChoices(box).some(([value]) => value === treatment)) return fail('Choose a closing action.');
+      const [year, monthIndex] = yearMonthOf(date.slice(0, 7));
+      if (!store.year(year)) return fail(`${year} is not set up yet. Set it up in Year settings first.`);
+      try { await store.ensureMonth(year, monthIndex); } catch (problem) { return fail('Could not load the adjustment month. Try again.'); }
+      const property = box.property;
+      const amount = Math.abs(box.balance);
+      const adjustmentNeeded = ['returned', 'repaid', 'writeoff', 'forgive'].includes(treatment) && box.balance > 0;
+      const expense = treatment === 'writeoff' || treatment === 'expense';
+      const income = treatment === 'forgive' || treatment === 'income';
+      const sections = store.ownSections(year, monthIndex, property);
+      const accountingType = income ? 'income' : expense ? 'expense' : '';
+      let postingSection = accountingType ? sections.find(section => section.type === accountingType) : null;
+      if (postingSection?.closed) return fail(`The ${accountingType} section is closed in ${keyOf(year, monthIndex)}. Reopen it before recording the difference.`);
+      if (adjustmentNeeded) {
+        const existingTopic = sections.find(section => section.type === 'net' && section.name === box.name);
+        if (existingTopic && ExpenseStore.sectionKind(existingTopic) !== box.kind) return fail(`That month already has a different section called “${box.name}”.`);
+        if (existingTopic?.closed) return fail(`“${box.name}” is closed in that month. Reopen it before recording the closing adjustment.`);
+      }
+      if (adjustmentNeeded) {
+        const home = moneySectionIn(sections, box.kind, box.name, box.mode);
+        if (home.error) return fail(home.error);
+        let category = ExpenseStore.safeKey('Topic closing adjustment');
+        let suffix = 2;
+        while (home.section.subsections.includes(category) && ExpenseStore.subsectionRole(home.section, category) !== (treatment === 'writeoff'
+          ? box.kind === 'hold' ? 'kept' : box.kind === 'savings' ? 'return' : 'writeoff'
+          : CLOSE_TEXT[box.kind].role)) {
+          category = ExpenseStore.safeKey(`Topic closing adjustment ${suffix++}`);
+        }
+        if (!home.section.subsections.includes(category)) home.section.subsections.push(category);
+        const role = treatment === 'writeoff'
+          ? box.kind === 'hold' ? 'kept' : box.kind === 'savings' ? 'return' : 'writeoff'
+          : CLOSE_TEXT[box.kind].role;
+        const signed = treatment === 'writeoff'
+          ? box.kind === 'savings' ? -box.balance : box.balance
+          : -box.balance;
+        (home.section.roles ||= {})[category] = role;
+        transactions.push({
+          id: newRowId(), property, date, section: box.name, category,
+          description: treatment === 'writeoff' ? 'Written off on topic close' : treatment === 'forgive' ? 'Forgiven on topic close' : 'Settled on topic close',
+          place: '', amount: signed, type: 'net', moneyRole: role, moneyAdjustment: true,
+          moneySide: box.mode === 'borrowed' ? 'debit' : 'credit'
+        });
+      }
+      if (expense || income) {
+        const type = accountingType;
+        if (!postingSection) sections.push(postingSection = { name: type === 'income' ? 'Income' : 'Expenses', type, subsections: [] });
+        const category = ExpenseStore.safeKey('Topic closing difference');
+        if (!postingSection.subsections.includes(category)) postingSection.subsections.push(category);
+        transactions.push({
+          id: newRowId(), property, date, section: postingSection.name, category,
+          description: `${treatment === 'forgive' ? 'Forgiven debt' : treatment === 'writeoff' ? 'Topic loss' : 'Topic difference'}: ${box.name}`,
+          place: '', amount, type
+        });
+      }
+      const targetSection = sections.find(section => section.type === 'net' && section.name === box.name && ExpenseStore.sectionKind(section) === box.kind);
+      if (targetSection) box.months.set(keyOf(year, monthIndex), targetSection);
+      const monthsToSave = new Map(box.months);
+      monthsToSave.set(keyOf(year, monthIndex), targetSection || null);
+      monthsToSave.forEach((section, mKey) => {
+        if (section) {
+        section.closed = true;
+        section.closedOn ||= date;
+        delete section.autoClosed;
+        delete section.moneyReopened;
+        }
+        const [sectionYear, sectionMonth] = yearMonthOf(mKey);
+        trackSave(store.saveMonthSections(sectionYear, sectionMonth, property, store.ownSections(sectionYear, sectionMonth, property)));
+      });
+      saveTransactions();
+      document.querySelector('#topic-close-dialog').close();
+      topicCloseState = null;
+      renderMoneyPage();
+      renderLedger();
+      showToast(`Closed “${box.name}”.${income ? ' The difference was recorded as income.' : expense ? ' The difference was recorded as an expense.' : ''}`);
+      return { message: `Closed “${box.name}”.` };
+    }
     function moneyDeleteCard({ key, kind = mpState.kind }) {
       if (isViewer) { viewOnly(); return { error: 'view only' }; }
+      kind = moneyKindForTopic(kind, key);
       if (!MONEY_PAGES[kind]) return { error: 'Choose a money type.' };
       const at = key.indexOf('|');
       const property = key.slice(0, at);
@@ -5472,12 +5735,13 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       try { await store.ensureAllYears(); } catch (error) { return showToast('Could not load every year yet. Try again.'); }
       if (typeof closePeoplePage === 'function' && peoplePageOpen()) closePeoplePage({ fromHistory: true });
       if (groupsPageOpen()) closeGroupsPage({ fromHistory: true });
-      if (mpState.kind !== kind) Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
-      Object.assign(mpState, { kind, open: true });
-      if (add && kind !== 'all' && focus) Object.assign(mpState, {
+      if (mpState.kind !== 'all') Object.assign(mpState, { form: null, formSub: '', formSide: '', formKind: '', subFor: '', subSide: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
+      Object.assign(mpState, { kind: 'all', open: true });
+      if (add && focus) Object.assign(mpState, {
         form: focus,
         formKind: kind,
         formSub: add.category === window.LedgerBlueprints.DIRECT_SUBSECTION ? '' : add.category,
+        formSide: 'debit',
         subFor: '',
         editing: ''
       });
@@ -5495,7 +5759,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       if (!moneyPageOpen()) return;
       mpState.open = false;
       moneyPageEl().hidden = true;
-      Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
+      Object.assign(mpState, { form: null, formSub: '', formSide: '', formKind: '', subFor: '', subSide: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
       document.querySelector('.year-bar').hidden = false;
       document.querySelector('#month-ledger').hidden = false;
       markTopBar();
@@ -5512,7 +5776,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       // Signed, in minor units: what was typed with its − or +.
       const parseAmount = text => { const parsed = ExpenseStore.readAmount(text); return parsed.error || parsed.empty ? NaN : Math.round(parsed.value * 100); };
       const shout = (form, message) => { const error = form.querySelector('.settings-error'); if (error) { error.textContent = message; error.hidden = false; } };
-      const done = async message => { Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); renderMoneyPage(); renderLedger(); showToast(message); };
+      const done = async message => { Object.assign(mpState, { form: null, formSub: '', formSide: '', formKind: '', subFor: '', subSide: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); renderMoneyPage(); renderLedger(); showToast(message); };
       page.addEventListener('click', async event => {
         const monthToggle = event.target.closest('[data-money-month-toggle]');
         if (monthToggle) {
@@ -5528,7 +5792,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         if (dateField) { try { dateField.showPicker?.(); } catch (error) { /* The browser picks its own way. */ } return; }
         if (event.target.closest('[data-mp-add-card]')) {
           if (isViewer) return viewOnly();
-          Object.assign(mpState, { adding: !mpState.adding, addingKind: mpState.kind === 'all' ? 'lent' : mpState.kind });
+          Object.assign(mpState, { adding: !mpState.adding, addingKind: '' });
           renderMoneyPage();
           return page.querySelector('.mp-new [name="name"]')?.focus();
         }
@@ -5539,11 +5803,13 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         }
         const cardState = event.target.closest('[data-mp-card-state]');
         if (cardState) {
-          moneySetCardClosed({
+          const change = {
             key: cardState.dataset.mpCardState,
             kind: cardState.dataset.mpKind || mpState.kind,
             closed: cardState.dataset.mpClosed !== 'true'
-          });
+          };
+          const result = moneySetCardClosed(change);
+          if (result.requiresChoice) return openMoneyTopicClose(change);
           return;
         }
         const toggleNotes = (id, element) => {
@@ -5581,6 +5847,29 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         closeMenu();
         if (act) {
           const { mpAct, key, sub, id, kind: actionKind } = { mpAct: act.dataset.mpAct, key: act.dataset.key, sub: act.dataset.sub, id: act.dataset.id, kind: act.dataset.kind || mpState.kind };
+          if (mpAct === 'topic-state') {
+            const change = { key, kind: actionKind, closed: act.dataset.closed !== 'true' };
+            const result = moneySetCardClosed(change);
+            if (result.requiresChoice) return openMoneyTopicClose(change);
+            return;
+          }
+          if (mpAct === 'topic-rename') {
+            mpState.renaming = key;
+            mpState.renamingKind = actionKind;
+            renderMoneyPage();
+            const field = page.querySelector('.pp-rename [name="name"]');
+            field?.focus();
+            return field?.select?.();
+          }
+          if (mpAct === 'topic-delete') return moneyDeleteCard({ key, kind: actionKind });
+          if (mpAct === 'copy' || mpAct === 'cut') return moneyCopyContent({ key, kind: actionKind, side: act.dataset.side, sub, id, cut: mpAct === 'cut' });
+          if (mpAct === 'paste') {
+            const outcome = await moneyPasteContent({ key, kind: actionKind, side: act.dataset.side, sub });
+            if (outcome?.error) showToast(outcome.error);
+            else if (outcome?.message) showToast(outcome.message);
+            return;
+          }
+          if (mpAct === 'cancel-cut') { moneyTopicClipboard = null; showToast('Cut cancelled. Nothing moved.'); return; }
           if (mpAct === 'note-add') {
             mpState.noteForm = id;
             mpState.noteEditing = '';
@@ -5604,8 +5893,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
             if (!transactions.some(row => row.id === note.id)) { mpState.noteForm = ''; mpState.noteEditing = ''; renderMoneyPage(); renderLedger(); }
             return;
           }
-          if (mpAct === 'entry') { Object.assign(mpState, { form: key, formSub: sub, formKind: actionKind, subFor: '', editing: '' }); renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
-          if (mpAct === 'sub') { Object.assign(mpState, { subFor: key, subKind: actionKind, form: null, formSub: '', editing: '' }); renderMoneyPage(); return page.querySelector('[data-mp-newsub] [name="name"]')?.focus(); }
+          if (mpAct === 'entry') { Object.assign(mpState, { form: key, formSub: sub, formSide: act.dataset.side || 'debit', formKind: actionKind, subFor: '', editing: '' }); renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
+          if (mpAct === 'sub') { Object.assign(mpState, { subFor: key, subSide: act.dataset.side || 'debit', subKind: actionKind, form: null, formSub: '', editing: '' }); renderMoneyPage(); return page.querySelector('[data-mp-newsub] [name="name"]')?.focus(); }
           if (mpAct === 'section') { Object.assign(mpState, { adding: true, addingKind: actionKind, form: null, formSub: '', subFor: '' }); renderMoneyPage(); return page.querySelector('.mp-new [name="name"]')?.focus(); }
           if (mpAct === 'less' || mpAct === 'more') {
             const at = key.indexOf('|');
@@ -5626,14 +5915,14 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           }
           return;
         }
-        const kind = event.target.closest('.mp-kinds [data-mp-kind]');
-        if (kind) return openMoneyPage(kind.dataset.mpKind);
         const open = event.target.closest('[data-mp-form]');
-        if (open) { mpState.form = mpState.form === open.dataset.mpForm && !mpState.formSub ? null : open.dataset.mpForm; mpState.formKind = open.dataset.mpKind || mpState.kind; mpState.formSub = ''; mpState.subFor = ''; renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
+        if (open) { mpState.form = mpState.form === open.dataset.mpForm && mpState.formSide === open.dataset.mpSide ? null : open.dataset.mpForm; mpState.formKind = open.dataset.mpKind; mpState.formSide = open.dataset.mpSide || 'debit'; mpState.formSub = ''; mpState.subFor = ''; renderMoneyPage(); return page.querySelector('.mp-form [name="date"]')?.focus(); }
+        const addSub = event.target.closest('[data-mp-add-sub]');
+        if (addSub) { Object.assign(mpState, { subFor: addSub.dataset.mpAddSub, subKind: addSub.dataset.mpKind, subSide: addSub.dataset.mpSide, form: null, formSub: '' }); renderMoneyPage(); return page.querySelector('[data-mp-newsub] [name="name"]')?.focus(); }
         const rename = event.target.closest('[data-mp-rename-open]');
         if (rename) { mpState.renaming = rename.dataset.mpRenameOpen; mpState.renamingKind = rename.closest?.('.mp-box')?.dataset.mpKind || mpState.kind; renderMoneyPage(); const field = page.querySelector('.pp-rename [name="name"]'); field?.focus(); return field?.select?.(); }
         if (event.target.closest('[data-mp-note-cancel]')) { mpState.noteForm = ''; mpState.noteEditing = ''; return renderMoneyPage(); }
-        if (event.target.closest('[data-mp-cancel]')) { Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); return renderMoneyPage(); }
+        if (event.target.closest('[data-mp-cancel]')) { Object.assign(mpState, { form: null, formSub: '', formSide: '', formKind: '', subFor: '', subSide: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); return renderMoneyPage(); }
         const cancelWhere = event.target.closest('[data-where-cancel]');
         if (cancelWhere) { const form = cancelWhere.closest('form'); form.elements.newName.value = ''; form.elements.where.selectedIndex = 0; ppWhereChanged(form); return form.elements.where.focus(); }
         const del = event.target.closest('[data-mp-delete]');
@@ -5644,7 +5933,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           if (!transactions.some(row => row.id === item.id)) { mpState.editing = ''; renderMoneyPage(); renderLedger(); }
         }
       });
-      // Right-click adds in the selected hierarchy, links repayments or returns, and changes or deletes entries.
+      // Right-click adds in the selected hierarchy and changes or deletes entries.
       const menu = () => document.querySelector('#mp-menu');
       const closeMenu = () => { const el = menu(); if (el) { el.hidden = true; el.innerHTML = ''; } };
       page.addEventListener('contextmenu', event => {
@@ -5659,39 +5948,42 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         const noteEl = event.target.closest('[data-mp-note-row]');
         const key = boxEl?.dataset.mpKey || '';
         const sub = subEl && subEl.dataset.mpSub !== window.LedgerBlueprints.DIRECT_SUBSECTION ? subEl.dataset.mpSub : '';
-        const kind = boxEl?.dataset.mpKind || (mpState.kind === 'all' ? 'lent' : mpState.kind);
-        const category = rowEl?.dataset.mpSub || sub;
+        const kind = boxEl?.dataset.mpKind || 'lent';
         const noteParentId = noteEl?.dataset.mpParent || rowEl?.dataset.mpRow || '';
         const box = boxEl && moneyBoxByKey(kind, key);
-        const cutoff = `${keyOf(currentMonth.getFullYear(), currentMonth.getMonth())}-31`;
-        const eligible = (box?.rows || []).filter(row => row.role === MONEY_SOURCE_ROLES[kind]?.source
-          && row.amount > 0 && !row.item.moneyRef && row.item.date <= cutoff
-          && (!category || row.item.category === category)
-          && (!rowEl || row.item.id === rowEl.dataset.mpRow));
-        const canRepay = eligible.some(row => {
-          const section = box.months.get(row.item.date.slice(0, 7));
-          const balance = row.item.moneyId
-            ? moneyBalance(row.item.moneyId, row.item.property, kind, cutoff)
-            : unlinkedMoneyBalance(row.item, kind, section, cutoff);
-          return balance > 0;
-        });
-        const canAddMore = ['lent', 'borrowed'].includes(kind) && eligible.length > 0;
-        const item = (act, icon, label, extra = '') => `<button type="button" role="menuitem" data-mp-act="${act}" data-key="${escapeHtml(key)}" data-sub="${escapeHtml(sub)}" data-kind="${kind}"${extra}><i class="ti ti-${icon}" aria-hidden="true"></i><span>${escapeHtml(label)}</span></button>`;
+        const side = event.target.closest('[data-topic-side]')?.dataset.topicSide || rowEl?.dataset.mpSide || 'debit';
+        const item = (act, icon, label, extra = '') => `<button type="button" role="menuitem" data-mp-act="${act}" data-key="${escapeHtml(key)}" data-sub="${escapeHtml(sub)}" data-kind="${kind}" data-side="${side}"${extra}><i class="ti ti-${icon}" aria-hidden="true"></i><span>${escapeHtml(label)}</span></button>`;
+        const topicActions = box ? [
+          item('topic-state', box.closed ? 'lock-open' : 'lock', box.closed ? 'Reopen topic' : 'Close topic', ` data-closed="${box.closed ? 'true' : 'false'}"`),
+          ...(!box.closed ? [item('topic-rename', 'pencil', 'Edit topic name'), item('topic-delete', 'trash', 'Delete topic')] : [])
+        ] : [];
         const el = menu();
         el.innerHTML = noteEl
-          ? [
+          ? box?.closed ? '' : [
             item('note-add', 'plus', 'Add note', ` data-id="${escapeHtml(noteParentId)}"`),
             item('note-edit', 'pencil', 'Change this note', ` data-id="${escapeHtml(noteEl.dataset.mpNoteRow)}"`),
             item('note-delete', 'trash', 'Delete this note', ` data-id="${escapeHtml(noteEl.dataset.mpNoteRow)}"`)
           ].join('')
           : boxEl ? [
-            item('entry', 'plus', sub ? `Add entry to ${sub}` : 'Add entry'),
-            item('sub', 'folder-plus', 'Add subsection'),
-            item('section', 'layout-list', 'Add section'),
-            ...(rowEl ? [item('note-add', 'notes', 'Add note', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`)] : []),
-            ...(canRepay ? [item('less', 'cash', LINK_WORDS[kind].less, rowEl ? ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"` : '')] : []),
-            ...(canAddMore ? [item('more', 'plus', LINK_WORDS[kind].more, rowEl ? ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"` : '')] : []),
-            ...(rowEl ? [item('edit', 'pencil', 'Change this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`), item('delete', 'trash', 'Delete this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`)] : [])
+            ...(!box?.closed ? [
+              item('entry', 'plus', `Add ${side} entry${sub ? ` to ${sub}` : ''}`),
+              item('sub', 'folder-plus', `Add ${side} subsection`)
+            ] : []),
+            ...(moneyTopicClipboard && !box?.closed ? [item('paste', 'clipboard', `${moneyTopicClipboard.cut ? 'Move' : 'Paste'} ${moneyTopicClipboard.type} here`)] : []),
+            ...(rowEl && !box?.closed ? [item('note-add', 'notes', 'Add note', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`)] : []),
+            ...(rowEl ? [
+              item('copy', 'copy', 'Copy entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`),
+              ...(!box?.closed ? [
+                item('cut', 'scissors', 'Cut entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`),
+                item('edit', 'pencil', 'Change this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`),
+                item('delete', 'trash', 'Delete this entry', ` data-id="${escapeHtml(rowEl.dataset.mpRow)}"`)
+              ] : [])
+            ] : sub ? [
+              item('copy', 'copy', `Copy subsection “${sub}”`),
+              ...(!box?.closed ? [item('cut', 'scissors', `Cut subsection “${sub}”`)] : [])
+            ] : []),
+            ...topicActions,
+            ...(moneyTopicClipboard?.cut ? [item('cancel-cut', 'x', 'Cancel cut')] : [])
           ].join('') : item('section', 'layout-list', 'Add section');
         el.style.left = `${Math.max(8, Math.min(event.clientX || 0, (window.innerWidth || 1200) - 230))}px`;
         el.style.top = `${Math.max(8, Math.min(event.clientY || 0, (window.innerHeight || 800) - 240))}px`;
@@ -5725,6 +6017,15 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         page.querySelector('.mp-row-form [name="description"]')?.focus();
       });
       page.addEventListener('change', event => { if (event.target.matches('[name="where"]')) ppWhereChanged(event.target.closest('form')); });
+      page.addEventListener('toggle', event => {
+        const subsection = event.target.closest('[data-mp-subsection]');
+        if (subsection) {
+          mpState.subOpen[subsection.dataset.mpSubsection] = subsection.open;
+          return;
+        }
+        const side = event.target.closest('[data-topic-side]');
+        if (side) mpState.flowOpen[side.dataset.mpSideKey] = side.open;
+      }, true);
       page.addEventListener('submit', async event => {
         event.preventDefault();
         const form = event.target;
@@ -5737,16 +6038,17 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           return outcome.error ? shout(form, outcome.error) : undefined;
         }
         if (form.matches('[data-mp-add]')) {
-          const outcome = await moneyAddEntry({ key: form.dataset.mpAdd, date: fields.date.value, description: fields.description.value.trim(), place: fields.place?.value || '', amount: parseAmount(fields.amount.value), choice: form.dataset.mpSub || '', kind: form.dataset.mpKind || mpState.kind });
+          const outcome = await moneyAddEntry({ key: form.dataset.mpAdd, date: fields.date.value, description: fields.description.value.trim(), place: fields.place?.value || '', amount: parseAmount(fields.amount.value), choice: form.dataset.mpSub || '', side: form.dataset.mpSide, kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
         if (form.matches('[data-mp-newsub]')) {
-          const outcome = await moneyAddSubsection({ key: form.dataset.mpNewsub, name: fields.name.value, kind: form.dataset.mpKind || mpState.kind });
+          const outcome = await moneyAddSubsection({ key: form.dataset.mpNewsub, name: fields.name.value, side: form.dataset.mpSide, kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
         if (form.matches('[data-mp-new]')) {
-          const kind = fields.kind?.value || mpState.addingKind || mpState.kind;
-          const outcome = await moneyCreateSection({ property: fields.currency.value, name: fields.name.value, date: fields.date.value, kind });
+          const mode = fields.mode.value;
+          const kind = mode === 'borrowed' ? 'borrowed' : 'lent';
+          const outcome = await moneyCreateSection({ property: fields.currency.value, name: fields.name.value, date: mpToday(), kind, mode });
           if (outcome.error) return shout(form, outcome.error);
           await done(outcome.message);
           mpState.form = outcome.key;      // the box is there: its entry form opens, ready for the first entry
@@ -5754,13 +6056,14 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           return renderMoneyPage();
         }
         if (form.matches('[data-mp-edit]')) {
-          const outcome = moneyEdit({ id: form.dataset.mpEdit, day: fields.day.value, description: fields.description.value.trim(), place: fields.place?.value || '', amount: parseAmount(fields.amount.value), kind: form.dataset.mpKind || mpState.kind });
+          const outcome = await moneyEdit({ id: form.dataset.mpEdit, date: fields.date.value, description: fields.description.value.trim(), place: fields.place?.value || '', amount: parseAmount(fields.amount.value), side: form.dataset.mpSide, kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
         if (form.matches('[data-mp-rename]')) {
           const outcome = await moneyRename({ key: form.dataset.mpRename, to: fields.name.value, kind: form.dataset.mpKind || mpState.kind });
           return outcome.error ? shout(form, outcome.error) : done(outcome.message);
         }
+        if (form.matches('#topic-close-form')) return saveMoneyTopicClose(form);
       });
       window.addEventListener('popstate', () => { if (!/^#money/.test(location.hash) && moneyPageOpen()) closeMoneyPage({ fromHistory: true }); });
       document.addEventListener('keydown', event => {

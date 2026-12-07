@@ -70,7 +70,7 @@ test('money sections, subsections, entries and notes only navigate to their Mone
       assert.equal(actions[0].label, 'Manage in Money');
       assert.equal(actions[0].read, true);
       await actions[0].run();
-      assert.equal(w.api.mp.mpState.kind, kind);
+      assert.equal(w.api.mp.mpState.kind, 'all');
       assert.match(w.document.querySelector('#mp-boxes').innerHTML, new RegExp(section));
     }
   }
@@ -105,11 +105,11 @@ test('a hold refund is also posted as month income, and both movements stay in o
   assert.equal(income.date, '2026-10-20');
   const box = w.api.mp.moneyBoxes('hold').find(item => item.name === 'Cash deposit');
   assert.equal(box.rows.length, 2, 'the held amount and return share one box/table');
-  assert.equal(box.out, 100000);
-  assert.equal(box.inn, 40000);
+  assert.equal(box.debit, 100000);
+  assert.equal(box.credit, 40000);
   assert.equal(box.balance, 60000);
   const table = w.api.mp.moneyBoxHtml(box, 'hold');
-  assert.equal((table.match(/class="pp-list"/g) || []).length, 1, 'one combined table');
+  assert.equal((table.match(/class="mp-topic-side"/g) || []).length, 2, 'one Debit and one Credit lane');
   assert.ok(table.includes('Security deposit') && table.includes('Returned'));
 });
 
@@ -296,8 +296,8 @@ test('a partial return closes only the remainder as an expense, not as another r
     assert.equal(expense.category, 'Closed remainder');
     assert.equal(expense.description, closed.description, 'the expense is generic, not nested under the original item name');
     const box = w.api.mp.moneyBoxes(kind).find(item => item.name === a.section);
-    assert.equal(box.out, 100000, 'only the original amount is counted as money out');
-    assert.equal(box.inn, 70000, 'only the actual part returned is counted as money in');
+    assert.equal(box.debit, 100000, 'only the original amount is counted as Debit');
+    assert.equal(box.credit, 100000, 'the repayment and closing adjustment are both counted as Credit');
     assert.equal(box.balance, 0);
     assert.equal(box.rows.find(row => row.item.id === closed.id).dir, '', 'the closed remainder is not labeled as cash returned');
     if (kind === 'hold') {

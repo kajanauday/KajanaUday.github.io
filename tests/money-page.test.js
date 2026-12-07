@@ -1,7 +1,6 @@
 // Run with: node --test tests/money-page.test.js
-// The Lending / Borrowing / On hold / Savings pages: one box per section (a person, a scheme: named by you) joined across months, subsections and
-// entries inside paired money-out / money-in lanes, and everything done from the page (new sections, entries, changes, renames, repayments),
-// written to the month's own section so the month card and the page are one set of data. The real functions from kajanauday.js run against an
+// Money topics: one standalone card per topic and currency, joined across entry dates with Debit/Credit lanes, subsections and notes.
+// The real functions from kajanauday.js run against an
 // in-memory ledger (tests/helpers/money-world.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -12,25 +11,57 @@ const KINDS = [['lent', 'Lending', 'arrow-up-right', 'lend', 'out', 'in'], ['bor
 const open = async (w, kind, focus = '') => { w.api.mp.mpState.kind = kind; await w.api.mp.openMoneyPage(kind, { focus }); return w; };
 const html = (w, id) => w.document.querySelector(id).innerHTML;
 const box = (w, kind, name = 'Ravi') => w.api.mp.moneyBoxes(kind).find(item => item.name === name);
+function topicContext(w, { key, kind, side = 'debit', sub = '', id = '' }) {
+  const page = w.document.querySelector('#money-page');
+  w.api.mp.setupMoneyPage();
+  const boxEl = { dataset: { mpKey: key, mpKind: kind } };
+  const subEl = sub ? { dataset: { mpSub: sub } } : null;
+  const rowEl = id ? { dataset: { mpRow: id, mpSub: sub, mpSide: side } } : null;
+  const sideEl = { dataset: { topicSide: side } };
+  page.listeners.contextmenu({
+    target: { closest: selector => ({
+      'input, select, textarea, form': null,
+      '.month-block': null,
+      '.mp-box': boxEl,
+      '#mp-boxes, #mp-empty': null,
+      '[data-mp-sub]': subEl,
+      '.mp-row': rowEl,
+      '[data-topic-side]': sideEl
+    })[selector] ?? null },
+    preventDefault() {}
+  });
+  return w.document.querySelector('#mp-menu').innerHTML;
+}
+async function topicMenuAction(w, action, { key, kind, side = 'debit', sub = '', id = '' }) {
+  const button = { dataset: { mpAct: action, key, kind, side, sub, id } };
+  await w.document.querySelector('#money-page').listeners.click({
+    target: { closest: selector => selector === '[data-mp-act]' ? button : null }
+  });
+}
 
 for (const [kind, title, icon, role, firstDir, lessDir] of KINDS) {
-  test(`${kind}: the Money page renders that month's sections as month-style cards`, async () => {
+  test(`${kind}: entries across months render in one standalone topic card`, async () => {
     const w = world();
     w.source(kind, { section: 'Ravi', description: 'First', amount: 100000, month: '2026-08', day: '10' });
     w.source(kind, { section: 'Ravi', description: 'Second', amount: -30000, month: '2026-10', day: '05' });
     w.source(kind, { section: 'Asha', description: 'Other person', amount: 50000, month: '2026-09', day: '01' });
     await open(w, kind);
     const page = html(w, '#mp-boxes');
-    assert.match(page, /class="month-block[^"]*" data-month-key="2026-08"/);
-    assert.match(page, /class="month-block[^"]*" data-month-key="2026-10"/);
-    assert.match(page, /data-month-key="2026-08"[\s\S]*?class="ledger-type-section is-named[^"]*"[^>]*data-section="Ravi"/);
-    assert.match(page, /data-month-key="2026-10"[\s\S]*?class="ledger-type-section is-named[^"]*"[^>]*data-section="Ravi"/);
-    assert.match(page, /class="ledger-type-section is-named is-/);
-    assert.match(page, /class="ledger-cat is-direct"/);
-    assert.match(page, /data-toggle-entry data-entry-id="[^"]+"[^>]*>[\s\S]*?First/);
-    assert.match(page, /data-toggle-entry data-entry-id="[^"]+"[^>]*>[\s\S]*?Second/);
-    assert.match(page, new RegExp(`<strong>${title === 'Lending' ? 'Lent out' : title === 'Borrowing' ? 'Borrowed' : title}</strong>`));
-    assert.doesNotMatch(page, /mp-flow-lane|mp-flow-pair/);
+    assert.doesNotMatch(page, /month-block|data-month-key|month-summary/);
+    assert.equal((page.match(/data-mp-key="inr\|Ravi"/g) || []).length, 1, 'one card per topic, not per month');
+    assert.match(page, /data-topic-side="debit"/);
+    assert.match(page, /data-topic-side="credit"/);
+    assert.match(page, /class="mp-sum-debit"/);
+    assert.match(page, /class="mp-sum-credit"/);
+    assert.match(page, /class="mp-sum-balance"/);
+    assert.match(page, /data-mp-row="[^"]+"[^>]*>[\s\S]*?First/);
+    assert.match(page, /data-mp-row="[^"]+"[^>]*>[\s\S]*?Second/);
+    assert.match(page, /data-mp-side="debit"/);
+    assert.match(page, /data-mp-side="credit"/);
+    const topic = box(w, kind, 'Ravi');
+    assert.equal(topic.debit, kind === 'borrowed' ? 30000 : 100000);
+    assert.equal(topic.credit, kind === 'borrowed' ? 100000 : 30000);
+    assert.equal(topic.balance, 70000);
     assert.equal(role.length > 0 && title.length > 0, true);
   });
 
@@ -80,34 +111,31 @@ for (const [kind, title, icon, role, firstDir, lessDir] of KINDS) {
     assert.ok(page.length > 0);
   });
 
-  test(`${kind}: a new section is made in the month, under this kind, and shows up empty`, async () => {
+  test(`${kind}: a new topic is made and shows up empty`, async () => {
     const w = world();
     await open(w, kind);
-    const r = await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Goa trip', date: '2026-10-03' });
+    const r = await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Goa trip', date: '2026-10-03', kind, mode: kind === 'borrowed' ? 'borrowed' : 'outgoing' });
     assert.equal(r.error, undefined, r.error);
     const section = w.sections('2026-10').find(item => item.name === 'Goa trip');
     assert.equal(section.kind, kind);
+    assert.equal(section.topicMode, kind === 'borrowed' ? 'borrowed' : 'outgoing');
     assert.equal(section.type, 'net');
     assert.equal(box(w, kind, 'Goa trip').rows.length, 0);
     w.api.mp.renderMoneyPage();
     assert.ok(html(w, '#mp-boxes').includes('Goa trip'));
-    assert.ok(html(w, '#mp-boxes').includes({
-      lent: 'Nothing lent this month.', borrowed: 'Nothing borrowed this month.',
-      hold: 'Nothing on hold this month.', savings: 'No savings recorded this month.'
-    }[kind]));
-    const again = await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Goa trip', date: '2026-10-20' });
+    assert.match(html(w, '#mp-boxes'), /Debit/);
+    assert.match(html(w, '#mp-boxes'), /Credit/);
+    const again = await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Goa trip', date: '2026-10-20', kind, mode: kind === 'borrowed' ? 'borrowed' : 'outgoing' });
     assert.match(again.message, /already/);
     assert.equal(w.sections('2026-10').filter(item => item.name === 'Goa trip').length, 1);
   });
 }
 
-test('Money page context actions open a kind-scoped picker preselected at section, subsection, and entry levels', async () => {
+test('Money topic context actions omit the old repayment and add-more shortcuts', async () => {
   for (const kind of ['lent', 'borrowed', 'hold', 'savings']) {
     for (const scope of ['section', 'subsection', 'entry']) {
       const w = world();
       const first = w.source(kind, { section: 'Accounts', category: 'A', description: 'First', amount: 50000 });
-      const second = w.source(kind, { section: 'Accounts', category: 'B', description: 'Second', amount: 50000 });
-      w.source(kind, { section: 'Elsewhere', category: 'Other', description: 'Other account', amount: 20000 });
       const page = w.document.querySelector('#money-page');
       w.api.mp.setupMoneyPage();
       const boxEl = { dataset: { mpKey: 'inr|Accounts', mpKind: kind } };
@@ -122,19 +150,8 @@ test('Money page context actions open a kind-scoped picker preselected at sectio
       })[selector] ?? null };
       await page.listeners.contextmenu({ target, preventDefault() {} });
       const menu = w.document.querySelector('#mp-menu').innerHTML;
-      assert.match(menu, /data-mp-act="less"/, `${kind} ${scope} exposes repayment`);
-      const menuId = scope === 'entry' ? ` data-id="${first.id}"` : '';
-      if (scope === 'entry' && ['lent', 'borrowed'].includes(kind)) assert.match(menu, /data-mp-act="more"/);
-      const act = { dataset: { mpAct: 'less', key: 'inr|Accounts', sub: scope === 'subsection' ? 'A' : '', id: scope === 'entry' ? first.id : '', kind } };
-      await page.listeners.click({ target: { closest: selector => selector === '[data-mp-act]' ? act : null } });
-      const picker = w.document.querySelector('#money-picker-dialog');
-      assert.deepEqual({ ...JSON.parse(picker.dataset.moneyWhere), perSource: undefined }, {
-        section: 'Accounts', ...(scope === 'section' ? {} : { category: 'A' }), perSource: undefined
-      });
-      const marked = [...w.document.querySelector('#money-picker-list').innerHTML.matchAll(/<input type="checkbox" value="([^"]+)" checked/g)].map(match => match[1]);
-      assert.deepEqual(marked.sort(), (scope === 'section' ? [first.id, second.id] : [first.id]).sort());
-      assert.match(w.document.querySelector('#money-picker-list').innerHTML, /data-money-how-global="less"/);
-      assert.ok(menuId === '' || menu.includes(menuId), 'entry actions carry the selected entry id');
+      assert.doesNotMatch(menu, /data-mp-act="(?:less|more)"/, `${kind} ${scope} omits old linked-money shortcuts`);
+      assert.match(menu, /data-mp-act="entry"/, 'adding an ordinary entry remains available');
     }
   }
 });
@@ -145,20 +162,39 @@ test('Money sections and subsections use the month ledger expandable hierarchy',
     w.source(kind, { section: 'Kitasuna-5-Chome UR House', category: 'UR - Kitasuna5Chome', amount: 100000 });
     await open(w, kind);
     const rendered = html(w, '#mp-boxes');
-    assert.match(rendered, /<details class="ledger-type-section is-group[^"]*"[^>]*data-group=/, `${kind} has a month-style type heading`);
-    assert.match(rendered, /<details class="ledger-type-section is-named[^"]*"[^>]*data-section="Kitasuna-5-Chome UR House"/, `${kind} has a month-style section`);
-    assert.match(rendered, /<details class="ledger-cat[^"]*"[^>]*data-category="UR - Kitasuna5Chome"/, `${kind} has a collapsible subsection`);
+    assert.match(rendered, /<section class="ledger-panel[^"]*mp-box"[^>]*data-mp-key="inr\|Kitasuna-5-Chome UR House"/, `${kind} has a standalone topic card`);
+    assert.match(rendered, /<details class="mp-topic-side"[^>]*data-topic-side="debit"/, `${kind} has a collapsible Debit lane`);
+    assert.match(rendered, /<details class="mp-topic-side"[^>]*data-topic-side="credit"/, `${kind} has a collapsible Credit lane`);
+    assert.match(rendered, /<details class="mp-flow-sub"[^>]*data-mp-sub="UR - Kitasuna5Chome"/, `${kind} has a collapsible subsection`);
+    const totals = rendered.match(/<div class="mp-topic-totals"[^>]*>[\s\S]*?<\/div>/)?.[0] || '';
+    assert.ok(totals, `${kind} renders topic totals in the header`);
+    assert.doesNotMatch(totals, /<em>/, 'the colored figures have no visible labels');
   }
 });
 
-test('Money subsections start collapsed like month subsections', async () => {
+test('Money Debit, Credit, and subsection details start collapsed and remember toggles', async () => {
   const w = world();
   w.source('hold', { section: 'Kitasuna-5-Chome UR House', category: 'UR - Kitasuna5Chome', amount: 100000 });
   await open(w, 'hold');
   const rendered = html(w, '#mp-boxes');
-  const at = rendered.indexOf('data-category="UR - Kitasuna5Chome"');
+  for (const side of ['debit', 'credit']) {
+    const at = rendered.indexOf(`data-topic-side="${side}"`);
+    const tag = rendered.slice(rendered.lastIndexOf('<details', at), rendered.indexOf('>', at) + 1);
+    assert.doesNotMatch(tag, /\sopen(?:\s|>)/, `${side} starts collapsed`);
+  }
+  const at = rendered.indexOf('data-mp-sub="UR - Kitasuna5Chome"');
   const tag = rendered.slice(rendered.lastIndexOf('<details', at), rendered.indexOf('>', at) + 1);
   assert.doesNotMatch(tag, /\sopen>/);
+
+  w.api.mp.setupMoneyPage();
+  const key = 'hold|inr|Kitasuna-5-Chome UR House|debit';
+  const details = { dataset: { mpSideKey: key }, open: true };
+  await w.document.querySelector('#money-page').listeners.toggle({
+    target: { closest: selector => selector === '[data-mp-subsection]' ? null : selector === '[data-topic-side]' ? details : null }
+  });
+  assert.equal(w.api.mp.mpState.flowOpen[key], true);
+  w.api.mp.renderMoneyPage();
+  assert.match(html(w, '#mp-boxes'), /data-topic-side="debit"[^>]* open>/);
 });
 
 test('the visible Add card action opens the new Money card form', async () => {
@@ -169,7 +205,8 @@ test('the visible Add card action opens the new Money card form', async () => {
   const button = { closest: selector => selector === '[data-mp-add-card]' ? {} : null };
   await page.listeners.click({ target: button });
   assert.equal(w.api.mp.mpState.adding, true);
-  assert.match(w.document.querySelector('#mp-new').innerHTML, /New on hold section/);
+  assert.match(w.document.querySelector('#mp-new').innerHTML, /New topic/);
+  assert.match(w.document.querySelector('#mp-new').innerHTML, /Outgoing: savings, lending, or held money/);
 });
 
 test('adding a Money card requires an explicit currency choice', async () => {
@@ -187,7 +224,7 @@ test('adding a Money card requires an explicit currency choice', async () => {
   const error = { textContent: '', hidden: true };
   const field = value => ({ value });
   const form = {
-    elements: { kind: field('lent'), currency: field(''), name: field('Kyoto'), date: field('2026-10-10') },
+    elements: { mode: field('outgoing'), currency: field(''), name: field('Kyoto') },
     matches: selector => selector === '[data-mp-new]',
     querySelector: () => error
   };
@@ -197,7 +234,20 @@ test('adding a Money card requires an explicit currency choice', async () => {
 
   form.elements.currency.value = 'jpy';
   await page.listeners.submit({ preventDefault() {}, target: form });
-  assert.ok(w.sections('2026-10', 'jpy').some(section => section.name === 'Kyoto'));
+  const created = w.sections(new Date().toISOString().slice(0, 7), 'jpy').find(section => section.name === 'Kyoto');
+  assert.ok(created);
+  assert.equal(created.kind, 'lent');
+  assert.equal(created.topicMode, 'outgoing');
+  w.api.mp.mpState.adding = true;
+  w.api.mp.renderMoneyPage();
+  form.elements.mode.value = 'borrowed';
+  form.elements.name.value = 'Emergency loan';
+  form.elements.currency.value = 'inr';
+  await page.listeners.submit({ preventDefault() {}, target: form });
+  const borrowed = w.sections(new Date().toISOString().slice(0, 7)).find(section => section.name === 'Emergency loan');
+  assert.ok(borrowed);
+  assert.equal(borrowed.kind, 'borrowed');
+  assert.equal(borrowed.topicMode, 'borrowed');
 });
 
 test('deleting a base entry warns and detaches its repayment as a visible Money buffer; restoring relinks it', async () => {
@@ -242,7 +292,7 @@ test('deleting a Money card removes its month entries and sections and keeps the
   assert.equal(w.sections('2026-10').some(section => section.name === 'Rental deposit'), true);
 });
 
-test('a settled Money section stays in its month card', async () => {
+test('a settled topic stays visible as one topic card', async () => {
   const w = world();
   w.source('lent', { section: 'Done', description: 'Lent', amount: 50000, day: '01' });
   w.source('lent', { section: 'Done', description: 'Back', amount: -50000, day: '02' });
@@ -250,15 +300,15 @@ test('a settled Money section stays in its month card', async () => {
   await open(w, 'lent');
   const page = html(w, '#mp-boxes');
   assert.ok(page.includes('Active') && page.includes('Done'));
-  assert.match(page, /data-section="Done"/);
-  assert.match(page, /data-entry-id="[^"]+"[^>]*>[\s\S]*?Back/);
+  assert.match(page, /data-mp-key="inr\|Done"/);
+  assert.match(page, /data-mp-row="[^"]+"[^>]*>[\s\S]*?Back/);
   // an entry added to a settled box makes it active again
-  await w.api.mp.moneyAddEntry({ key: 'inr|Done', date: '2026-10-09', description: 'More', amount: 100 });
+  await w.api.mp.moneyAddEntry({ key: 'inr|Done', kind: 'lent', side: 'debit', date: '2026-10-09', description: 'More', amount: 100 });
   w.api.mp.renderMoneyPage();
   assert.ok(html(w, '#mp-boxes').includes('Done'));
 });
 
-test('Money cards can be closed across months and explicitly reopened', async () => {
+test('nonzero topic balances can be kept while closing, then explicitly reopened', async () => {
   for (const [kind] of KINDS) {
     const w = world();
     w.source(kind, { section: 'Account', month: '2026-08', amount: 50000 });
@@ -266,12 +316,18 @@ test('Money cards can be closed across months and explicitly reopened', async ()
     await open(w, kind);
     const key = 'inr|Account';
 
-    const closed = w.api.mp.moneySetCardClosed({ key, kind, closed: true });
+    assert.deepEqual({ ...w.api.mp.moneySetCardClosed({ key, kind, closed: true }) }, { requiresChoice: true });
+    w.api.mp.openMoneyTopicClose({ key, kind });
+    const form = w.document.querySelector('#topic-close-form');
+    form.elements.date.value = '2026-10-25';
+    form.elements.treatment.value = 'keep';
+    const closed = await w.api.mp.saveMoneyTopicClose(form);
     assert.ok(closed.message);
     assert.ok(w.sections('2026-08').find(section => section.name === 'Account').closed);
     assert.ok(w.sections('2026-10').find(section => section.name === 'Account').closed);
-    assert.match(html(w, '#mp-boxes'), /data-section="Account"[^>]*data-kind="[^"]+"[^>]*data-closed="true"/);
-    assert.match((await w.api.mp.moneyAddEntry({ key, kind, date: '2026-10-12', description: 'Blocked', amount: 100 })).error, /closed.*reopen/i);
+    assert.match(html(w, '#mp-boxes'), /data-mp-key="inr\|Account" data-mp-kind="[^"]+"[\s\S]*?data-mp-closed="true"[^>]*><i class="ti ti-lock-open"/);
+    assert.notEqual(box(w, kind, 'Account').balance, 0, 'closing does not require the balance to be zero');
+    assert.match((await w.api.mp.moneyAddEntry({ key, kind, date: '2026-10-26', description: 'Blocked', amount: 100 })).error, /closed.*reopen/i);
 
     const reopened = w.api.mp.moneySetCardClosed({ key, kind, closed: false });
     assert.ok(reopened.message);
@@ -285,6 +341,67 @@ test('Money cards can be closed across months and explicitly reopened', async ()
   }
 });
 
+test('closing classifies borrowed forgiveness as income and a lending write-off as expense', async () => {
+  const cases = [
+    { kind: 'borrowed', treatment: 'forgive', sectionType: 'income', amount: 100000 },
+    { kind: 'lent', treatment: 'writeoff', sectionType: 'expense', amount: 100000 }
+  ];
+  for (const { kind, treatment, sectionType, amount } of cases) {
+    const w = world();
+    w.source(kind, { section: 'Close me', amount });
+    await open(w, kind);
+    w.api.mp.openMoneyTopicClose({ key: 'inr|Close me', kind });
+    const form = w.document.querySelector('#topic-close-form');
+    form.elements.date.value = '2026-10-25';
+    form.elements.treatment.value = treatment;
+    const closed = await w.api.mp.saveMoneyTopicClose(form);
+    assert.ok(closed.message);
+    assert.equal(box(w, kind, 'Close me').balance, 0);
+    assert.ok(w.sections('2026-10').some(section => section.type === sectionType));
+    assert.ok(w.transactions.some(row => row.type === sectionType && row.amount === amount));
+    assert.ok(w.sections('2026-10').find(section => section.type === 'net' && section.name === 'Close me').closed);
+  }
+});
+
+test('closing a topic with an overpayment records the chosen income or expense without blocking close', async () => {
+  const cases = [
+    { kind: 'borrowed', treatment: 'expense', sectionType: 'expense' },
+    { kind: 'lent', treatment: 'income', sectionType: 'income' }
+  ];
+  for (const { kind, treatment, sectionType } of cases) {
+    const w = world();
+    w.source(kind, { section: 'Overpaid', amount: kind === 'borrowed' ? 50000 : 100000 });
+    w.source(kind, { section: 'Overpaid', month: '2026-10', day: '12', amount: kind === 'borrowed' ? -70000 : -120000 });
+    await open(w, kind);
+    assert.equal(box(w, kind, 'Overpaid').balance, -20000);
+    w.api.mp.openMoneyTopicClose({ key: 'inr|Overpaid', kind });
+    const form = w.document.querySelector('#topic-close-form');
+    form.elements.date.value = '2026-10-25';
+    form.elements.treatment.value = treatment;
+    await w.api.mp.saveMoneyTopicClose(form);
+    assert.ok(w.transactions.some(row => row.type === sectionType && row.amount === 20000));
+    assert.equal(box(w, kind, 'Overpaid').balance, -20000);
+    assert.equal(box(w, kind, 'Overpaid').closed, true);
+  }
+});
+
+test('a failed closing action leaves the topic open and does not create an adjustment', async () => {
+  const w = world();
+  w.source('lent', { section: 'Still open', amount: 100000 });
+  w.sections('2026-10').push({ name: 'Expenses', type: 'expense', subsections: [], closed: true });
+  await open(w, 'lent');
+  const before = w.transactions.length;
+  w.api.mp.openMoneyTopicClose({ key: 'inr|Still open', kind: 'lent' });
+  const form = w.document.querySelector('#topic-close-form');
+  form.elements.date.value = '2026-10-25';
+  form.elements.treatment.value = 'writeoff';
+  await w.api.mp.saveMoneyTopicClose(form);
+  assert.match(w.document.querySelector('#topic-close-error').textContent, /expense section is closed/i);
+  assert.equal(w.transactions.length, before);
+  assert.equal(box(w, 'lent', 'Still open').closed, false);
+  assert.equal(w.sections('2026-10').some(section => section.name === 'Still open'), false);
+});
+
 test('all view keeps money types separate and does not render add buttons inside boxes', async () => {
   const w = world();
   w.source('lent', { section: 'Ravi', description: 'Lent', amount: 10000 });
@@ -296,7 +413,7 @@ test('all view keeps money types separate and does not render add buttons inside
   assert.ok(!page.includes('mp-kind-heading'), 'All view has no redundant kind section headings');
   for (const name of ['Ravi', 'Asha', 'Cash', 'Travel']) assert.ok(page.includes(name));
   assert.ok(!page.includes('data-mp-box-act') && !page.includes('mp-box-action') && !page.includes('mp-none-add'));
-  const opened = await w.api.mp.moneyAddEntry({ key: 'inr|Asha', date: '2026-10-10', description: 'Repayment', amount: -1000, kind: 'borrowed' });
+  const opened = await w.api.mp.moneyAddEntry({ key: 'inr|Asha', date: '2026-10-10', description: 'Repayment', amount: 1000, side: 'debit', kind: 'borrowed' });
   assert.equal(opened.error, undefined, opened.error);
   assert.equal(w.transactions.find(row => row.description === 'Repayment').moneyRole, 'borrow');
 });
@@ -312,7 +429,7 @@ test('amounts in two currencies stay in separate boxes even with the same name',
   assert.deepEqual([...w.api.mp.moneyBoxes('lent').map(item => item.key)].sort(), ['inr|Ravi', key]);
 });
 
-test('written-off and kept amounts reduce the balance but are neither colour', async () => {
+test('write-offs reduce the balance and render as topic adjustments', async () => {
   const w = world();
   w.source('lent', { section: 'Ravi', description: 'Lent', amount: 100000, day: '01' });
   w.source('lent', { section: 'Ravi', description: 'Got some back', amount: -60000, day: '02' });
@@ -322,27 +439,27 @@ test('written-off and kept amounts reduce the balance but are neither colour', a
   await open(w, 'lent');
   const ravi = box(w, 'lent');
   assert.equal(ravi.balance, 0);
-  assert.equal(ravi.out, 100000);
-  assert.equal(ravi.inn, 60000);
+  assert.equal(ravi.debit, 100000);
+  assert.equal(ravi.credit, 100000);
   w.api.mp.renderMoneyPage();
   const page = html(w, '#mp-boxes');
   assert.ok(page.includes('Gave up') && page.includes('Written off'));
-  assert.match(page, /data-entry-id="wo"/);
-  assert.doesNotMatch(page, /class="pp-row mp-row (?:mp-out|mp-in)/);
+  assert.match(page, /data-mp-row="wo"/);
+  assert.match(page, /Gave up/);
   // the subsection that counts differently cannot be used for a normal entry
   const refused = await w.api.mp.moneyAddEntry({ key: 'inr|Ravi', date: '2026-08-25', description: 'x', amount: 100, choice: 'Written off' });
   assert.match(refused.error, /counts differently/);
 });
 
-test('a section cannot be made, or filled, where the month already has a different kind of section by that name', async () => {
+test('a topic cannot be made, or filled, where the month already has a different kind of section by that name', async () => {
   const w = world();
   w.sections('2026-10').push({ name: 'Ravi', type: 'expense', subsections: ['Bills'], roles: {} });
   await open(w, 'lent');
-  assert.match((await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Ravi', date: '2026-10-03' })).error, /different section|already has a section/);
-  assert.match((await w.api.mp.moneyAddEntry({ key: 'inr|Ravi', date: '2026-10-03', description: 'x', amount: 100 })).error, /different section|already has a section/);
+  assert.match((await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Ravi', date: '2026-10-03', kind: 'lent' })).error, /different section|already has a section/);
+  assert.match((await w.api.mp.moneyAddEntry({ key: 'inr|Ravi', kind: 'lent', date: '2026-10-03', description: 'x', amount: 100 })).error, /different section|already has a section/);
   assert.equal(w.transactions.length, 0, 'nothing was written');
   w.sections('2026-11').push({ name: 'Closed one', type: 'net', kind: 'lent', closed: true, subsections: [], roles: {} });
-  assert.match((await w.api.mp.moneyAddEntry({ key: 'inr|Closed one', date: '2026-11-03', description: 'x', amount: 100 })).error, /closed/);
+  assert.match((await w.api.mp.moneyAddEntry({ key: 'inr|Closed one', kind: 'lent', date: '2026-11-03', description: 'x', amount: 100 })).error, /closed/);
 });
 
 test('bad input is refused with a reason and nothing is written', async () => {
@@ -361,26 +478,26 @@ test('bad input is refused with a reason and nothing is written', async () => {
   assert.equal(w.transactions.length, n);
 });
 
-test('changing an entry: day, description and signed amount, and the balance follows; deleting removes it', async () => {
+test('changing an entry: date, description and side-aware amount, and the balance follows', async () => {
   const w = world();
   const a = w.source('lent', { section: 'Ravi', description: 'Lent', amount: 100000, month: '2026-10', day: '10' });
   const b = w.source('lent', { section: 'Ravi', description: 'Back', amount: -30000, month: '2026-10', day: '12' });
   await open(w, 'lent');
-  let r = w.api.mp.moneyEdit({ id: b.id, day: '14', description: 'Back, corrected', amount: -45000 });
+  let r = await w.api.mp.moneyEdit({ id: b.id, day: '14', description: 'Back, corrected', amount: -45000, kind: 'lent' });
   assert.equal(r.error, undefined, r.error);
   assert.equal(b.amount, -45000, 'still taking from it');
   assert.equal(b.date, '2026-10-14');
   assert.equal(box(w, 'lent').balance, 55000);
-  r = w.api.mp.moneyEdit({ id: b.id, day: '14', description: 'Actually lent more', amount: 45000 });
+  r = await w.api.mp.moneyEdit({ id: b.id, day: '14', description: 'Actually lent more', amount: 45000, kind: 'lent' });
   assert.equal(b.amount, 45000, 'the sign typed decides the direction');
   assert.equal(box(w, 'lent').balance, 145000);
-  assert.match(w.api.mp.moneyEdit({ id: a.id, day: '12', description: '', amount: 5 }).error, /description/i);
-  assert.match(w.api.mp.moneyEdit({ id: a.id, day: '12', description: 'x', amount: 0 }).error, /amount/i);
-  assert.match(w.api.mp.moneyEdit({ id: a.id, day: '40', description: 'x', amount: 5 }).error, /day/i);
-  assert.match(w.api.mp.moneyEdit({ id: 'nope', day: '1', description: 'x', amount: 5 }).error, /found/i);
+  assert.match((await w.api.mp.moneyEdit({ id: a.id, day: '12', description: '', amount: 5, kind: 'lent' })).error, /description/i);
+  assert.match((await w.api.mp.moneyEdit({ id: a.id, day: '12', description: 'x', amount: 0, kind: 'lent' })).error, /amount/i);
+  assert.match((await w.api.mp.moneyEdit({ id: a.id, day: '40', description: 'x', amount: 5, kind: 'lent' })).error, /day/i);
+  assert.match((await w.api.mp.moneyEdit({ id: 'nope', day: '1', description: 'x', amount: 5, kind: 'lent' })).error, /found/i);
 });
 
-test('borrowed cards show entry notes and let you add and edit them', async () => {
+test('topic cards show entry notes and let you add, edit, and date them independently', async () => {
   const w = world();
   const entry = w.source('borrowed', { section: 'Cupboards', description: 'Loan', amount: 70000, month: '2026-08' });
   const first = { id: 'note-1', parentId: entry.id, property: entry.property, date: '2026-08-11', section: entry.section, category: entry.category, description: 'Shelf', place: 'Wood', amount: 20000, type: 'net' };
@@ -389,8 +506,8 @@ test('borrowed cards show entry notes and let you add and edit them', async () =
   await open(w, 'borrowed');
 
   assert.equal(box(w, 'borrowed', 'Cupboards').balance, 70000);
-  assert.match(html(w, '#mp-boxes'), new RegExp(`data-entry-id="${entry.id}"`));
-  assert.match(html(w, '#mp-boxes'), /<div class="ledger-notes" hidden>/);
+  assert.match(html(w, '#mp-boxes'), new RegExp(`data-mp-row="${entry.id}"`));
+  assert.match(html(w, '#mp-boxes'), /class="mp-notes-details"[^>]*hidden/);
   assert.doesNotMatch(html(w, '#mp-boxes'), /Details/);
   assert.match(html(w, '#mp-boxes'), /Shelf/);
   assert.match(html(w, '#mp-boxes'), /Cabinet/);
@@ -414,9 +531,11 @@ test('borrowed cards show entry notes and let you add and edit them', async () =
   assert.match(html(w, '#mp-boxes'), /Wood shelf/);
   assert.doesNotMatch(html(w, '#mp-boxes'), /<em>Wood<\/em>/);
 
-  assert.match(w.api.mp.moneySaveNote({
-    parentId: entry.id, kind: 'borrowed', date: '2026-09-01', description: 'Wrong month', amount: 100
-  }).error, /same month/i);
+  const acrossMonths = w.api.mp.moneySaveNote({
+    parentId: entry.id, kind: 'borrowed', date: '2026-09-01', description: 'Independent date', amount: 100
+  });
+  assert.equal(acrossMonths.error, undefined);
+  assert.equal(box(w, 'borrowed', 'Cupboards').balance, 80100);
 });
 
 test('entries without notes do not toggle or show an empty-notes message when clicked', async () => {
@@ -434,47 +553,150 @@ test('entries without notes do not toggle or show an empty-notes message when cl
   assert.doesNotMatch(html(w, '#mp-boxes'), new RegExp(`data-mp-notes="${entry.id}"`));
 });
 
-test('Money notes render as standard month-card sub-entries', async () => {
+test('Money notes render in the topic entry detail', async () => {
   const w = world();
   const entry = w.source('borrowed', { section: 'Cupboards', description: 'Loan', amount: 70000 });
   const note = { id: 'existing-note', parentId: entry.id, property: entry.property, date: entry.date, section: entry.section, category: entry.category, description: 'Existing part', amount: 70000, type: 'net' };
   w.transactions.push(note);
   await open(w, 'borrowed');
   const page = html(w, '#mp-boxes');
-  assert.match(page, new RegExp(`data-entry-id="${entry.id}"`));
-  assert.match(page, /<div class="ledger-notes" hidden>/);
-  assert.match(page, /data-note-id="existing-note"/);
+  assert.match(page, new RegExp(`data-mp-row="${entry.id}"`));
+  assert.match(page, new RegExp(`data-mp-note-row="existing-note"`));
+  assert.match(page, new RegExp(`data-mp-notes="${entry.id}"`));
   assert.match(page, /Existing part/);
   assert.doesNotMatch(page, /data-mp-note=/);
 });
 
-test('the entry form is one line, opens empty, and says what the sign means for the kind', async () => {
-  for (const [kind, hint] of [['lent', '+ lent, − got back'], ['borrowed', '+ borrowed, − paid back'], ['hold', '+ held, − got back'], ['savings', '+ saved, − withdrawn']]) {
+test('entry forms accept positive amounts and identify the selected Debit or Credit lane', async () => {
+  for (const kind of ['lent', 'borrowed', 'hold', 'savings']) {
     const w = world();
     w.source(kind, { section: 'Ravi', amount: 1000 });
     await open(w, kind);
-    const form = w.api.mp.moneyEntryFormHtml(w.api.mp.moneyBoxes(kind)[0], kind);
+    const form = w.api.mp.moneyEntryFormHtml(w.api.mp.moneyBoxes(kind)[0], kind, '', 'credit');
     assert.equal((form.match(/class="pp-add-row"/g) || []).length, 1, 'a single line');
     assert.ok(!form.includes('<select'), 'no subsection list: it comes from where the form was opened');
     assert.ok(/<input name="date" type="date"(?![^>]*value=)/.test(form), 'an empty date');
     assert.ok(/<input name="description"(?![^>]*value=)/.test(form), 'an empty description');
     assert.ok(/<input name="amount"(?![^>]*value=)/.test(form), 'an empty amount');
-    assert.ok(form.includes(hint), `${kind}: ${hint}`);
+    assert.match(form, /aria-label="Credit amount"/);
+    assert.match(form, /Enter a positive amount/);
   }
 });
 
-test('Money month cards expose the shared section and subsection editing targets', async () => {
+test('topic cards keep add and edit actions in the context menu', async () => {
   const w = world();
   const row = w.source('lent', { section: 'Ravi', category: 'Laptop', description: 'First', amount: 100000, month: '2026-10', day: '05' });
   w.source('lent', { section: 'Ravi', category: 'Laptop', description: 'Second', amount: 25000, month: '2026-10', day: '06' });
   await open(w, 'lent');
   const page = html(w, '#mp-boxes');
-  assert.match(page, /data-type="net"[^>]*data-section="Ravi"/);
-  assert.match(page, new RegExp(`data-category="Laptop"`));
-  assert.match(page, new RegExp(`data-entry-id="${row.id}"`));
-  assert.match(page, /data-toggle-entry/);
-  assert.match(page, /data-sortable/);
-  assert.doesNotMatch(page, /data-mp-act="entry"|data-mp-act="sub"/);
+  assert.match(page, /data-mp-key="inr\|Ravi"/);
+  assert.match(page, /data-mp-sub="Laptop"/);
+  assert.match(page, new RegExp(`data-mp-row="${row.id}"`));
+  assert.doesNotMatch(page, /data-mp-form|data-mp-add-sub|data-mp-rename-open|data-mp-delete-card/);
+  assert.match(page, /data-mp-card-state="inr\|Ravi"[^>]*><i class="ti ti-lock"/);
+  assert.doesNotMatch(page, /mp-card-state[^>]*>[^<]*(?:Close|Reopen)/);
+  const menu = topicContext(w, { key: 'inr|Ravi', kind: 'lent', side: 'debit' });
+  assert.match(menu, /data-mp-act="entry"/);
+  assert.match(menu, /data-mp-act="sub"/);
+  assert.match(menu, /data-mp-act="topic-state"/);
+  assert.match(menu, /data-mp-act="topic-rename"/);
+  assert.match(menu, /data-mp-act="topic-delete"/);
+});
+
+test('direct entries render as flat rows and adding to a subsection keeps its existing entries visible', async () => {
+  const w = world();
+  w.source('lent', { section: 'Compact', category: 'Direct entries', description: 'No group', place: 'cash', amount: 10000 });
+  w.source('lent', { section: 'Compact', category: 'Trip', description: 'Existing trip entry', amount: 20000 });
+  await open(w, 'lent');
+  const initial = html(w, '#mp-boxes');
+  assert.doesNotMatch(initial, /<details class="mp-flow-sub"[^>]*data-mp-sub="Direct entries"/);
+  assert.match(initial, /data-topic-side="debit"[^>]*>[\s\S]*data-mp-row="[^"]+"[^>]*>[\s\S]*?No group/);
+  assert.match(initial, /data-mp-row="[^"]+"[^>]*>[\s\S]*?No group[\s\S]*?cash/);
+
+  Object.assign(w.api.mp.mpState, { form: 'inr|Compact', formKind: 'lent', formSide: 'debit', formSub: 'Trip' });
+  const rendered = w.api.mp.moneyBoxHtml(box(w, 'lent', 'Compact'), 'lent');
+  const tripIndex = rendered.indexOf('data-mp-sub="Trip"');
+  const tripEnd = rendered.indexOf('</details>', tripIndex);
+  const tripGroup = rendered.slice(tripIndex, tripEnd);
+  assert.match(tripGroup, /\sopen>/);
+  assert.match(tripGroup, /data-mp-add="inr\|Compact" data-mp-sub="Trip"/);
+  assert.match(tripGroup, /Existing trip entry/);
+});
+
+test('closing a topic from its context menu keeps only an icon in the header', async () => {
+  const w = world();
+  w.source('lent', { section: 'Ready to close', amount: 10000 });
+  await open(w, 'lent');
+  const menu = topicContext(w, { key: 'inr|Ready to close', kind: 'lent' });
+  assert.match(menu, /Close topic/);
+  await topicMenuAction(w, 'topic-state', { key: 'inr|Ready to close', kind: 'lent' });
+  const form = w.document.querySelector('#topic-close-form');
+  form.elements.date.value = '2026-10-25';
+  form.elements.treatment.value = 'keep';
+  await w.api.mp.saveMoneyTopicClose(form);
+  assert.equal(box(w, 'lent', 'Ready to close').closed, true);
+  const rendered = html(w, '#mp-boxes');
+  assert.match(rendered, /data-mp-card-state="inr\|Ready to close"[^>]*><i class="ti ti-lock-open"/);
+  assert.doesNotMatch(rendered, /mp-card-state[^>]*>[^<]*(?:Close|Reopen)/);
+  assert.doesNotMatch(rendered, /<span class="mp-cleared-tag">Closed<\/span>/);
+});
+
+test('Debit and Credit entries use outgoing and borrowed accounting signs', async () => {
+  const w = world();
+  await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Lending', date: '2026-10-01', kind: 'lent', mode: 'outgoing' });
+  await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Loan received', date: '2026-10-01', kind: 'borrowed', mode: 'borrowed' });
+  await open(w, 'all');
+  await w.api.mp.moneyAddSubsection({ key: 'inr|Lending', kind: 'lent', side: 'debit', name: 'Shared' });
+  await w.api.mp.moneyAddSubsection({ key: 'inr|Lending', kind: 'lent', side: 'credit', name: 'Shared' });
+  await w.api.mp.moneyAddEntry({ key: 'inr|Lending', kind: 'lent', side: 'debit', choice: 'Shared', date: '2026-10-02', description: 'Sent', amount: 2000 });
+  await w.api.mp.moneyAddEntry({ key: 'inr|Lending', kind: 'lent', side: 'credit', choice: 'Shared', date: '2026-10-03', description: 'Returned', amount: 1000 });
+  await w.api.mp.moneyAddEntry({ key: 'inr|Loan received', kind: 'borrowed', side: 'credit', date: '2026-10-02', description: 'Borrowed', amount: 4000 });
+  await w.api.mp.moneyAddEntry({ key: 'inr|Loan received', kind: 'borrowed', side: 'debit', date: '2026-10-03', description: 'Repaid', amount: 2500 });
+  const lending = box(w, 'lent', 'Lending');
+  const loan = box(w, 'borrowed', 'Loan received');
+  assert.deepEqual({ debit: lending.debit, credit: lending.credit, balance: lending.balance }, {
+    debit: 2000, credit: 1000, balance: 1000
+  });
+  assert.deepEqual({ debit: loan.debit, credit: loan.credit, balance: loan.balance }, {
+    debit: 2500, credit: 4000, balance: 1500
+  });
+  assert.equal(lending.sideSubs.debit.has('Shared'), true);
+  assert.equal(lending.sideSubs.credit.has('Shared'), true);
+});
+
+test('topic entries and subsections can be copied, cut, and pasted between Debit and Credit lanes', async () => {
+  const w = world();
+  const entry = w.source('lent', { section: 'Origin', description: 'Bus ticket', amount: 12000 });
+  w.transactions.push({
+    id: 'entry-note', parentId: entry.id, property: entry.property, date: entry.date, section: entry.section,
+    category: entry.category, description: 'Return leg', place: '', amount: 3000, type: 'net'
+  });
+  w.source('lent', { section: 'Destination', description: 'Seed', amount: 5000 });
+  await open(w, 'all');
+  w.api.mp.setupMoneyPage();
+
+  assert.match(topicContext(w, { key: 'inr|Origin', kind: 'lent', side: 'debit', sub: 'Direct entries', id: entry.id }), /Copy entry/);
+  await topicMenuAction(w, 'copy', { key: 'inr|Origin', kind: 'lent', side: 'debit', sub: 'Direct entries', id: entry.id });
+  assert.match(topicContext(w, { key: 'inr|Destination', kind: 'lent', side: 'credit' }), /Paste entry here/);
+  await topicMenuAction(w, 'paste', { key: 'inr|Destination', kind: 'lent', side: 'credit' });
+  const copied = w.transactions.find(row => row.description === 'Bus ticket' && row.section === 'Destination');
+  assert.ok(copied);
+  assert.notEqual(copied.id, entry.id);
+  assert.equal(copied.moneySide, 'credit');
+  assert.equal(copied.amount, -12000);
+  assert.equal(w.transactions.find(row => row.parentId === copied.id).amount, -3000);
+  assert.equal(box(w, 'lent', 'Destination').credit, 3000);
+
+  const first = w.source('lent', { section: 'Origin', category: 'Holiday', description: 'Deposit one', amount: 20000, month: '2026-08' });
+  const second = w.source('lent', { section: 'Origin', category: 'Holiday', description: 'Deposit two', amount: 10000, month: '2026-10' });
+  w.api.mp.renderMoneyPage();
+  assert.match(topicContext(w, { key: 'inr|Origin', kind: 'lent', side: 'debit', sub: 'Holiday' }), /Cut subsection/);
+  await topicMenuAction(w, 'cut', { key: 'inr|Origin', kind: 'lent', side: 'debit', sub: 'Holiday' });
+  await topicMenuAction(w, 'paste', { key: 'inr|Destination', kind: 'lent', side: 'credit' });
+  assert.equal(w.transactions.find(row => row.id === first.id).section, 'Destination');
+  assert.equal(w.transactions.find(row => row.id === second.id).section, 'Destination');
+  assert.equal(box(w, 'lent', 'Destination').credit, 33000);
+  assert.equal(box(w, 'lent', 'Origin').rows.some(row => row.item.category === 'Holiday'), false);
 });
 
 test('Enter moves to the next field and saves from the last', async () => {
@@ -524,7 +746,7 @@ test('renaming a box renames the section in every month, with its entries, unles
   assert.match((await w.api.mp.moneyRename({ key: 'inr|Asha', to: '  ' })).error, /name/i);
 });
 
-test('clicking any entry of the month opens the right page at its box, including cleared ones', async () => {
+test('opening a Money entry shows its topic in the all-topics view', async () => {
   const w = world();
   const a = w.source('borrowed', { section: 'Old loan', description: 'Took', amount: 50000 });
   const b = w.source('borrowed', { section: 'Old loan', description: 'Repaid', amount: -50000, day: '20' });
@@ -535,27 +757,22 @@ test('clicking any entry of the month opens the right page at its box, including
   assert.equal(w.api.mp.moneyPageTarget('plain'), null);
   w.api.mp.mpState.kind = 'lent';
   await w.api.mp.openMoneyPageForEntry(b.id);
-  assert.equal(w.api.mp.mpState.kind, 'borrowed');
-  assert.equal(w.api.mp.mpState.showSettled, undefined);
+  assert.equal(w.api.mp.mpState.kind, 'all');
   assert.ok(html(w, '#mp-boxes').includes('Old loan'));
   w.toasts.length = 0;
   await w.api.mp.openMoneyPageForEntry('plain');
   assert.ok(w.toasts.some(text => /not part of/.test(text)));
 });
 
-test('Money type tabs filter the shared month-card sections', async () => {
+test('Money topic page shows all accounting types without month tabs', async () => {
   const w = world();
   w.source('lent', { section: 'Ravi', description: 'Lent', amount: 80000 });
   w.source('borrowed', { section: 'Asha', description: 'Borrowed', amount: 50000 });
   await open(w, 'lent');
   w.api.mp.setupMoneyPage();
-  const page = w.document.querySelector('#money-page');
   assert.match(html(w, '#mp-boxes'), /Ravi/);
-  assert.doesNotMatch(html(w, '#mp-boxes'), /Asha/);
-  await page.listeners.click({ target: { closest: selector => selector === '.mp-kinds [data-mp-kind]' ? { dataset: { mpKind: 'borrowed' } } : null } });
-  assert.equal(w.api.mp.mpState.kind, 'borrowed');
   assert.match(html(w, '#mp-boxes'), /Asha/);
-  assert.doesNotMatch(html(w, '#mp-boxes'), /Ravi/);
+  assert.doesNotMatch(html(w, '#money-page'), /mp-kinds|month-block|month-summary/);
 });
 
 test('view-only sign-ins see the pages but cannot change anything', async () => {
@@ -566,5 +783,5 @@ test('view-only sign-ins see the pages but cannot change anything', async () => 
   assert.equal((await w.api.mp.moneyAddEntry({ key: 'inr|Ravi', date: '2026-10-10', description: 'x', amount: 100 })).error, 'view only');
   assert.equal((await w.api.mp.moneyCreateSection({ property: 'inr', name: 'x', date: '2026-10-10' })).error, 'view only');
   assert.equal((await w.api.mp.moneyRename({ key: 'inr|Ravi', to: 'y' })).error, 'view only');
-  assert.equal(w.api.mp.moneyEdit({ id: 'x', day: '1', description: 'x', amount: 1 }).error, 'view only');
+  assert.equal((await w.api.mp.moneyEdit({ id: 'x', day: '1', description: 'x', amount: 1 })).error, 'view only');
 });

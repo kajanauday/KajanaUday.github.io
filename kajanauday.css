@@ -2593,7 +2593,7 @@ details.shared-settle[open] > summary i { transform: rotate(90deg); }
 .ledger[hidden], .people-page[hidden], .pp-settle[hidden], .pp-settled[hidden], .pp-cap-detail[hidden] { display: none !important; }
 .people-page { width: min(1440px, 100%); display: grid; gap: 12px; margin: 0 auto; padding: 14px clamp(14px, 2vw, 24px) 40px; }
 #ledger > .money-page { width: 100%; margin: 0; padding: 0; }
-#mp-boxes { grid-template-columns: minmax(0, 1fr); gap: 0; }
+#mp-boxes { gap: 12px; }
 .pp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .pp-title p { margin: 0; color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 .pp-title h2 { margin: 0; font-size: 21px; }
@@ -2666,7 +2666,7 @@ details.shared-settle[open] > summary i { transform: rotate(90deg); }
 
 /* People boxes, sizing fixes: nothing may leave its box, whatever the screen. Layout reacts to the BOX width (container
    queries on .ledger-panel), so it holds in one column, two columns, a phone or a wide monitor alike. */
-.pp-boxes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
+.pp-boxes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); }
 .pp-boxes.is-single { grid-template-columns: minmax(0, 1fr); }
 .pp-box { min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; }
 .pp-box > * { min-width: 0; max-width: 100%; }
@@ -2691,8 +2691,10 @@ details.shared-settle[open] > summary i { transform: rotate(90deg); }
 @container (max-width: 340px) {
   .pp-box .pp-totals { grid-template-columns: minmax(0, 1fr); }
   .pp-box .pp-pay-row { grid-template-columns: minmax(0, 1fr); }
-  .pp-box .pp-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .pp-box .pp-row .pp-date { grid-column: 1 / -1; }
+  .mp-box .pp-row.mp-row { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 3px; }
+  .mp-box .mp-row .pp-what { gap: 3px; }
+  .mp-box .mp-row .pp-comment, .mp-box .mp-row .pp-split { display: none; }
+  .mp-box .mp-row .pp-due b { font-size: 10px; }
 }
 @media (max-width: 760px) {
   .people-page { padding: 10px 12px 28px; }
@@ -3054,18 +3056,56 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .pp-summary b { color: var(--ink); font-family: var(--mono); font-weight: 600; }
 .pp-summary em { font-style: normal; opacity: .85; }
 
-/* Money pages (Lending, Borrowing, On hold, Savings): the same layout as the shared-expenses page. */
+/* Money topic cards: the same compact layout as the month ledger cards. */
 .money-page[hidden], .mp-box[hidden] { display: none !important; }
 .mp-kinds button { display: inline-flex; align-items: center; gap: 5px; }
 .mp-kinds button i { font-size: 14px; }
 .mp-box.is-settled { filter: none; }
 .mp-box.is-settled .pp-row { opacity: 1; }
-.mp-cleared-tag { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font: 600 9px/16px var(--sans, inherit); letter-spacing: .04em; vertical-align: middle; text-transform: uppercase; }
 .mp-card-state { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 23px; padding: 0 7px; font-size: 10.5px; }
 .mp-add-card { flex: none; display: inline-flex; align-items: center; gap: 5px; }
+.mp-box .ledger-panel-head { display: block; padding-bottom: 6px; }
+.mp-topic-headline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: 8px; min-width: 0; }
+.mp-box .mp-topic-headline h3 { display: flex; min-width: 0; gap: 5px; overflow: hidden; font-size: 14px; }
+.mp-topic-headline h3 small { flex: none; }
+.mp-topic-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.mp-topic-totals span { display: block; min-width: 0; padding: 0; text-align: right; }
+.mp-topic-totals b { overflow: hidden; color: var(--ink); font: 700 12px var(--mono); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.mp-topic-totals .mp-sum-debit, .mp-topic-side .mp-sum-debit { color: var(--mp-out); }
+.mp-topic-totals .mp-sum-credit, .mp-topic-side .mp-sum-credit { color: var(--mp-in); }
+.mp-topic-totals .mp-sum-balance { color: var(--ink); }
+.mp-topic-mode { margin: 0; color: var(--muted); font-size: 11px; }
+.mp-topic-sections { display: grid; gap: 2px; }
+.mp-topic-side { min-width: 0; padding: 4px 0; }
+.mp-topic-side + .mp-topic-side { border-top: 1px solid var(--line-soft); }
+.mp-topic-side-head { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 7px; align-items: center; padding: 4px 0; color: var(--ink); cursor: pointer; list-style: none; user-select: none; }
+.mp-topic-side-head::-webkit-details-marker { display: none; }
+.mp-topic-side-head .ledger-type-caret { transition: transform .15s; }
+.mp-topic-side[open] > .mp-topic-side-head .ledger-type-caret { transform: rotate(90deg); }
+.mp-topic-side-head strong { font: 500 12.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.mp-topic-side-head > span { text-align: right; font: 600 12px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mp-topic-side-head .quiet-button { min-height: 25px; padding: 0 7px; font-size: 10.5px; }
+.mp-topic-content { min-width: 0; }
+.mp-box.is-topic-closed { opacity: .8; }
 .mp-card-delete { margin-left: 2px; width: 22px; height: 22px; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; vertical-align: middle; opacity: .65; }
 .mp-card-delete:hover, .mp-card-delete:focus-visible { background: color-mix(in srgb, var(--expense) 14%, transparent); color: var(--expense); opacity: 1; }
 .mp-box .pp-row { border-bottom: 0; }
+.mp-box .pp-row.mp-row { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 6px; min-height: 26px; padding: 2px 4px; }
+.mp-box .mp-row .pp-what { display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
+.mp-box .mp-row .pp-what b { flex: 0 1 auto; min-width: 0; }
+.mp-box .mp-row .pp-comment { overflow: hidden; max-width: 30%; color: var(--muted); font-size: 11px; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
+.mp-box .mp-row .pp-split { flex: none; font-size: 9px; white-space: nowrap; }
+.mp-box .mp-row .pp-date { font-size: 10px; white-space: nowrap; }
+.mp-box .mp-row .pp-due b { font-size: 12px; }
+.mp-box .mp-flow-subhead { padding: 3px 0; }
+.mp-box .mp-flow-subhead strong { font-size: 12px; }
+.mp-box .mp-flow-sub-rows { margin-bottom: 1px; padding-bottom: 1px; }
+.mp-box .mp-entry { min-width: 0; }
+.mp-box .mp-row-form { display: grid; grid-template-columns: 118px minmax(0, 1fr) minmax(70px, .7fr) 100px auto auto auto; gap: 4px; align-items: center; }
+.mp-box .mp-row-form .settings-error { grid-column: 1 / -1; }
+.mp-box .mp-card-state { width: 24px; min-width: 24px; height: 23px; justify-content: center; padding: 0; font-size: 0; }
+.mp-box .mp-card-state i { font-size: 13px; }
+.mp-box .pp-name-pen, .mp-box .mp-card-delete { display: none; }
 .mp-box .mp-form .pp-closes { margin: 0 2px; }
 .mp-box .mp-note-form { display: grid; grid-template-columns: minmax(120px, 150px) minmax(100px, 1fr) minmax(70px, .8fr) minmax(80px, 100px) auto auto auto; gap: 5px; align-items: center; }
 .mp-box .mp-note-form input[name="date"] { width: 100%; }
@@ -3130,14 +3170,16 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 /* Money pages: out and in are two colours that do not lean on red and green (amber leaving, blue arriving), and amounts carry no sign. */
 .mp-box, .money-page { --mp-out: #e0a526; --mp-in: #4da3ff; }
 :root[data-theme="light"] .mp-box, :root[data-theme="light"] .money-page { --mp-out: #b4690e; --mp-in: #1d63d6; }
-.mp-box .pp-row.mp-out { border-left-color: var(--mp-out); }
-.mp-box .pp-row.mp-in { border-left-color: var(--mp-in); }
+.mp-box .pp-row.mp-out, .mp-box .pp-row.mp-in { border-left: 0; }
+.mp-box .pp-row.mp-row { padding-right: 0; }
 .mp-box .mp-flow-lane > summary { padding-right: 0; }
 .mp-box .mp-flow-subhead b, .mp-box .mp-row .pp-due { justify-self: end; text-align: right; }
 .mp-box .mp-row { padding-right: 0; }
 .mp-box .pp-row.mp-out .pp-due b, .mp-box .mp-out { color: var(--mp-out); }
 .mp-box .pp-row.mp-in .pp-due b, .mp-box .mp-in { color: var(--mp-in); }
 .mp-box .pp-bal.balance { color: var(--ink); }
+.mp-box .mp-topic-content > .mp-entry + .mp-entry .mp-row,
+.mp-box .mp-flow-sub-rows > .mp-entry + .mp-entry .mp-row { border-top: 1px solid var(--line-soft); }
 .mp-row-form.mp-out { border-left-color: var(--mp-out); }
 .mp-row-form.mp-in { border-left-color: var(--mp-in); }
 .mp-form input[type="date"] { cursor: pointer; }
@@ -3150,6 +3192,12 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .mp-line input[name="amount"] { flex: 0 1 190px; min-width: 0; text-align: right; }
 @media (max-width: 520px) { .mp-line .pp-add-row { flex-wrap: wrap; } .mp-line input[type="date"] { flex: 1 1 100%; } }
 @media (max-width: 520px) { .mp-box .mp-note-form { display: flex; flex-wrap: wrap; } .mp-box .mp-note-form input[name="date"] { flex: 0 0 130px; } .mp-box .mp-note-form input[name="description"], .mp-box .mp-note-form input[name="place"] { flex: 1 1 110px; } .mp-box .mp-note-form input[name="amount"] { flex: 1 1 80px; } .mp-box .mp-note-form .settings-error { flex: 1 1 100%; } }
+@container (max-width: 420px) {
+  .mp-topic-headline { gap: 5px; }
+  .mp-topic-totals { gap: 3px; }
+  .mp-topic-totals b { font-size: 10px; }
+  .mp-box .mp-topic-headline h3 { font-size: 12px; }
+}
 .mp-menu { position: fixed; z-index: 30; min-width: 200px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-raised, var(--surface)); box-shadow: 0 10px 30px rgba(0,0,0,.35); }
 .mp-menu[hidden] { display: none; }
 .mp-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: 500 13px var(--sans, inherit); text-align: left; cursor: pointer; }

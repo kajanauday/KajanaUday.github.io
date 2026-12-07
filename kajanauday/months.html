@@ -103,24 +103,17 @@
     </div>
     <div class="month-ledger" id="month-ledger"></div>
     <section class="people-page money-page" id="money-page" hidden>
-      <h1 class="sr-only">Lending, borrowing, holds and savings</h1>
+      <h1 class="sr-only">Money topics</h1>
       <div class="pp-head">
-        <div class="pp-title"><p>Money</p></div>
+        <div class="pp-title"><p>Money topics</p><small>Debit and Credit track each topic’s direction; Borrowed balances calculate Credit minus Debit.</small></div>
         <div class="pp-controls">
-          <div class="year-tabs mp-kinds" role="group" aria-label="Which money">
-            <button type="button" class="year-tab" data-mp-kind="all" aria-pressed="false" title="All money">All</button>
-            <button type="button" class="year-tab" data-mp-kind="lent" aria-pressed="true" title="Lending"><i class="ti ti-arrow-up-right" aria-hidden="true"></i> Lending</button>
-            <button type="button" class="year-tab" data-mp-kind="borrowed" aria-pressed="false" title="Borrowing"><i class="ti ti-arrow-down-left" aria-hidden="true"></i> Borrowing</button>
-            <button type="button" class="year-tab" data-mp-kind="hold" aria-pressed="false" title="On hold"><i class="ti ti-lock" aria-hidden="true"></i> Hold</button>
-            <button type="button" class="year-tab" data-mp-kind="savings" aria-pressed="false" title="Savings"><i class="ti ti-pig-money" aria-hidden="true"></i> Savings</button>
-          </div>
-          <button type="button" class="quiet-button mp-add-card" data-mp-add-card aria-expanded="false"><i class="ti ti-plus" aria-hidden="true"></i> Add card</button>
+          <button type="button" class="quiet-button mp-add-card" data-mp-add-card aria-expanded="false"><i class="ti ti-plus" aria-hidden="true"></i> Add topic</button>
         </div>
       </div>
       <div class="pp-new" id="mp-new"></div>
       <div class="mp-menu" id="mp-menu" role="menu" hidden></div>
       <p class="pp-empty" id="mp-empty" hidden></p>
-      <div class="month-group month-list pp-boxes" id="mp-boxes"></div>
+      <div class="ledger-panels pp-boxes" id="mp-boxes"></div>
     </section>
   </main>
 
@@ -226,6 +219,16 @@
       <label class="date-pick-field close-name"><span>Name of the entry</span><input name="label" type="text" maxlength="80" autocomplete="off"></label>
       <p class="settings-error" id="close-error" role="alert" hidden></p>
       <div class="modal-actions"><button type="button" class="quiet-button" data-close-dialog>Cancel</button><button type="submit" class="primary-button">Save</button></div>
+    </form>
+  </dialog>
+  <dialog class="modal month-dialog topic-close-dialog" id="topic-close-dialog" aria-labelledby="topic-close-title">
+    <form id="topic-close-form" novalidate>
+      <div class="modal-header"><div><p id="topic-close-where">Topic</p><h2 id="topic-close-title">Close topic</h2></div><button type="button" class="icon-button" data-close-dialog aria-label="Close"><i class="ti ti-x" aria-hidden="true"></i></button></div>
+      <p class="shared-hint" id="topic-close-summary"></p>
+      <label class="date-pick-field"><span>Date to record the difference</span><input type="date" name="date" required></label>
+      <label class="date-pick-field"><span>How should the difference be handled?</span><select name="treatment"></select></label>
+      <p class="settings-error" id="topic-close-error" role="alert" hidden></p>
+      <div class="modal-actions"><button type="button" class="quiet-button" data-close-dialog>Cancel</button><button type="submit" class="primary-button">Close topic</button></div>
     </form>
   </dialog>
   <dialog class="modal month-dialog money-picker-dialog" id="money-picker-dialog" aria-labelledby="money-picker-title">
