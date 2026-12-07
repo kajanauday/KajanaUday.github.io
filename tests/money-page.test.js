@@ -14,47 +14,24 @@ const html = (w, id) => w.document.querySelector(id).innerHTML;
 const box = (w, kind, name = 'Ravi') => w.api.mp.moneyBoxes(kind).find(item => item.name === name);
 
 for (const [kind, title, icon, role, firstDir, lessDir] of KINDS) {
-  test(`${kind}: one box per section across months, with money out and in, and the balance`, async () => {
+  test(`${kind}: the Money page renders that month's sections as month-style cards`, async () => {
     const w = world();
     w.source(kind, { section: 'Ravi', description: 'First', amount: 100000, month: '2026-08', day: '10' });
     w.source(kind, { section: 'Ravi', description: 'Second', amount: -30000, month: '2026-10', day: '05' });
     w.source(kind, { section: 'Asha', description: 'Other person', amount: 50000, month: '2026-09', day: '01' });
     await open(w, kind);
-    const boxes = w.api.mp.moneyBoxes(kind);
-    assert.deepEqual([...boxes.map(item => item.name)].sort(), ['Asha', 'Ravi']);
-    const ravi = box(w, kind);
-    assert.equal(ravi.rows.length, 2, 'entries of two months in one box');
-    assert.equal(ravi.balance, 70000);
-    const out = firstDir === 'out' ? 100000 : 30000;
-    const inn = firstDir === 'out' ? 30000 : 100000;
-    assert.equal(ravi.out, out);
-    assert.equal(ravi.inn, inn);
     const page = html(w, '#mp-boxes');
-    assert.ok(page.includes('Ravi') && page.includes('Asha'));
-    // the two directions are told apart by colour class and by sign
-    const rows = [...page.matchAll(/<div class="pp-row mp-row (mp-out|mp-in)[^"]*" data-mp-row="[^"]+"[^>]*>([\s\S]*?)<\/div>/g)];
-    const first = rows.find(row => row[2].includes('First'));
-    const second = rows.find(row => row[2].includes('Second'));
-    assert.equal(first[1], firstDir === 'out' ? 'mp-out' : 'mp-in');
-    assert.equal(second[1], lessDir === 'out' ? 'mp-out' : 'mp-in');
-    assert.notEqual(first[1], second[1]);
-    const amountOf = row => row[2].match(/class="pp-due"><b>([^<]*)<\/b>/)?.[1];
-    assert.ok(amountOf(first) && amountOf(second));
-    assert.ok(!/[−+-]/.test(amountOf(first)) && !/[−+-]/.test(amountOf(second)), 'amounts carry no sign');
-    assert.ok(!/is-theirs|is-mine|expense|income/.test(html(w, '#mp-boxes')), 'no red/green classes on the page');
+    assert.match(page, /class="month-block[^"]*" data-month-key="2026-08"/);
+    assert.match(page, /class="month-block[^"]*" data-month-key="2026-10"/);
+    assert.match(page, /data-month-key="2026-08"[\s\S]*?class="ledger-type-section is-named[^"]*"[^>]*data-section="Ravi"/);
+    assert.match(page, /data-month-key="2026-10"[\s\S]*?class="ledger-type-section is-named[^"]*"[^>]*data-section="Ravi"/);
+    assert.match(page, /class="ledger-type-section is-named is-/);
+    assert.match(page, /class="ledger-cat is-direct"/);
+    assert.match(page, /data-toggle-entry data-entry-id="[^"]+"[^>]*>[\s\S]*?First/);
+    assert.match(page, /data-toggle-entry data-entry-id="[^"]+"[^>]*>[\s\S]*?Second/);
+    assert.match(page, new RegExp(`<strong>${title === 'Lending' ? 'Lent out' : title === 'Borrowing' ? 'Borrowed' : title}</strong>`));
+    assert.doesNotMatch(page, /mp-flow-lane|mp-flow-pair/);
     assert.equal(role.length > 0 && title.length > 0, true);
-    const paired = w.api.mp.moneyBoxHtml(ravi, kind);
-    const flowNames = {
-      lent: ['Lent out', 'Returned'], borrowed: ['Borrowed', 'Repaid'],
-      hold: ['On hold', 'Returned'], savings: ['Saved', 'Withdrawn']
-    }[kind];
-    assert.ok(paired.includes('mp-flow-pair'), 'each box has paired direction lanes');
-    assert.doesNotMatch(paired, /<details class="mp-flow-sub"[^>]*data-mp-sub="Direct entries"|<strong>Direct entries<\/strong>/, 'direct entries render without a subsection wrapper');
-    assert.match(paired, /data-mp-row="[^"]+"[^>]*>[\s\S]*?First/, 'direct entry rows render inside the lane');
-    const laneNames = [...paired.matchAll(/<details class="mp-flow-lane mp-(?:out|in)"[^>]*>\s*<summary><i[^>]*><\/i><strong>([^<]+)<\/strong>/g)].map(match => match[1]);
-    assert.deepEqual(laneNames, flowNames, 'base entries come first, with returned/repaid entries in the next horizontal section');
-    assert.equal((paired.match(/<details class="mp-flow-lane /g) || []).length, 2, 'each movement group is collapsible');
-    assert.equal((paired.match(/<details class="mp-flow-lane [^"]+"[^>]* open>/g) || []).length, 2, 'both groups start expanded');
   });
 
   test(`${kind}: adding an entry from a box writes it to that month's section, in the direction chosen`, async () => {
@@ -69,7 +46,7 @@ for (const [kind, title, icon, role, firstDir, lessDir] of KINDS) {
     assert.equal(added.category, 'Direct entries');
     assert.equal(added.moneyRole, role);
     assert.equal(added.place, 'Bank transfer');
-    assert.doesNotMatch(html(w, '#mp-boxes'), /data-mp-notes-toggle/, 'entries without notes have no note symbol');
+    assert.doesNotMatch(html(w, '#mp-boxes'), /data-toggle-entry[^>]*>[\s\S]*?ti-notes/, 'entries without notes have no note symbol');
     const section = w.sections('2026-10').find(item => item.name === 'Ravi');
     assert.ok(section, 'the same section is made in that month');
     assert.equal(section.kind, kind);
@@ -114,7 +91,10 @@ for (const [kind, title, icon, role, firstDir, lessDir] of KINDS) {
     assert.equal(box(w, kind, 'Goa trip').rows.length, 0);
     w.api.mp.renderMoneyPage();
     assert.ok(html(w, '#mp-boxes').includes('Goa trip'));
-    assert.ok(html(w, '#mp-boxes').includes('No entries yet'));
+    assert.ok(html(w, '#mp-boxes').includes({
+      lent: 'Nothing lent this month.', borrowed: 'Nothing borrowed this month.',
+      hold: 'Nothing on hold this month.', savings: 'No savings recorded this month.'
+    }[kind]));
     const again = await w.api.mp.moneyCreateSection({ property: 'inr', name: 'Goa trip', date: '2026-10-20' });
     assert.match(again.message, /already/);
     assert.equal(w.sections('2026-10').filter(item => item.name === 'Goa trip').length, 1);
@@ -159,50 +139,24 @@ test('Money page context actions open a kind-scoped picker preselected at sectio
   }
 });
 
-test('collapsing a Money section survives the next page render', async () => {
-  const w = world();
-  w.source('borrowed', { section: 'Ravi', description: 'Loan', amount: 100000 });
-  await open(w, 'borrowed');
-  const boxes = w.document.querySelector('#mp-boxes');
-  boxes.querySelectorAll = selector => selector === '[data-mp-flow]'
-    ? [
-      { dataset: { mpFlow: 'borrowed|inr|Ravi|in' }, open: false },
-      { dataset: { mpFlow: 'borrowed|inr|Ravi|out' }, open: true }
-    ]
-    : [];
-  w.api.mp.renderMoneyPage();
-  const rendered = boxes.innerHTML;
-  const tag = key => {
-    const at = rendered.indexOf(`data-mp-flow="${key}"`);
-    return rendered.slice(rendered.lastIndexOf('<details', at), rendered.indexOf('>', at) + 1);
-  };
-  assert.doesNotMatch(tag('borrowed|inr|Ravi|in'), /\sopen>/);
-  assert.match(tag('borrowed|inr|Ravi|out'), /\sopen>/);
-});
-
-test('Money subsections are month-style expandable groups for all four card types', async () => {
+test('Money sections and subsections use the month ledger expandable hierarchy', async () => {
   for (const [kind] of KINDS) {
     const w = world();
     w.source(kind, { section: 'Kitasuna-5-Chome UR House', category: 'UR - Kitasuna5Chome', amount: 100000 });
     await open(w, kind);
-    const rendered = w.api.mp.moneyBoxHtml(box(w, kind, 'Kitasuna-5-Chome UR House'), kind);
-    assert.match(rendered, /<details class="mp-flow-sub"[^>]*data-mp-sub="UR - Kitasuna5Chome"[^>]* open>/, `${kind} subsection can collapse`);
-    assert.match(rendered, /<summary class="mp-flow-subhead">.*?<strong>UR - Kitasuna5Chome<\/strong>/, `${kind} subsection has a clear heading`);
+    const rendered = html(w, '#mp-boxes');
+    assert.match(rendered, /<details class="ledger-type-section is-group[^"]*"[^>]*data-group=/, `${kind} has a month-style type heading`);
+    assert.match(rendered, /<details class="ledger-type-section is-named[^"]*"[^>]*data-section="Kitasuna-5-Chome UR House"/, `${kind} has a month-style section`);
+    assert.match(rendered, /<details class="ledger-cat[^"]*"[^>]*data-category="UR - Kitasuna5Chome"/, `${kind} has a collapsible subsection`);
   }
 });
 
-test('a collapsed Money subsection stays collapsed after rerender', async () => {
+test('Money subsections start collapsed like month subsections', async () => {
   const w = world();
   w.source('hold', { section: 'Kitasuna-5-Chome UR House', category: 'UR - Kitasuna5Chome', amount: 100000 });
   await open(w, 'hold');
-  const subKey = 'hold|inr|Kitasuna-5-Chome UR House|out|UR - Kitasuna5Chome';
-  const boxes = w.document.querySelector('#mp-boxes');
-  boxes.querySelectorAll = selector => selector === '[data-mp-subsection]'
-    ? [{ dataset: { mpSubsection: subKey }, open: false }]
-    : [];
-  w.api.mp.renderMoneyPage();
-  const rendered = boxes.innerHTML;
-  const at = rendered.indexOf(`data-mp-subsection="${subKey}"`);
+  const rendered = html(w, '#mp-boxes');
+  const at = rendered.indexOf('data-category="UR - Kitasuna5Chome"');
   const tag = rendered.slice(rendered.lastIndexOf('<details', at), rendered.indexOf('>', at) + 1);
   assert.doesNotMatch(tag, /\sopen>/);
 });
@@ -288,7 +242,7 @@ test('deleting a Money card removes its month entries and sections and keeps the
   assert.equal(w.sections('2026-10').some(section => section.name === 'Rental deposit'), true);
 });
 
-test('a cleared box stays in the list with an inline Cleared tag', async () => {
+test('a settled Money section stays in its month card', async () => {
   const w = world();
   w.source('lent', { section: 'Done', description: 'Lent', amount: 50000, day: '01' });
   w.source('lent', { section: 'Done', description: 'Back', amount: -50000, day: '02' });
@@ -296,8 +250,8 @@ test('a cleared box stays in the list with an inline Cleared tag', async () => {
   await open(w, 'lent');
   const page = html(w, '#mp-boxes');
   assert.ok(page.includes('Active') && page.includes('Done'));
-  assert.match(page, /Done[\s\S]*?mp-cleared-tag">Cleared/);
-  assert.equal(w.api.mp.mpState.showSettled, undefined);
+  assert.match(page, /data-section="Done"/);
+  assert.match(page, /data-entry-id="[^"]+"[^>]*>[\s\S]*?Back/);
   // an entry added to a settled box makes it active again
   await w.api.mp.moneyAddEntry({ key: 'inr|Done', date: '2026-10-09', description: 'More', amount: 100 });
   w.api.mp.renderMoneyPage();
@@ -316,8 +270,7 @@ test('Money cards can be closed across months and explicitly reopened', async ()
     assert.ok(closed.message);
     assert.ok(w.sections('2026-08').find(section => section.name === 'Account').closed);
     assert.ok(w.sections('2026-10').find(section => section.name === 'Account').closed);
-    assert.match(html(w, '#mp-boxes'), /Account[\s\S]*?mp-cleared-tag">Closed/);
-    assert.match(html(w, '#mp-boxes'), /data-mp-card-state="inr\|Account"[^>]*data-mp-kind="[^"]+" data-mp-closed="true"/);
+    assert.match(html(w, '#mp-boxes'), /data-section="Account"[^>]*data-kind="[^"]+"[^>]*data-closed="true"/);
     assert.match((await w.api.mp.moneyAddEntry({ key, kind, date: '2026-10-12', description: 'Blocked', amount: 100 })).error, /closed.*reopen/i);
 
     const reopened = w.api.mp.moneySetCardClosed({ key, kind, closed: false });
@@ -330,24 +283,6 @@ test('Money cards can be closed across months and explicitly reopened', async ()
     assert.ok(added.message);
     assert.ok(w.transactions.some(row => row.description === 'After reopening'));
   }
-});
-
-test('the card Close/Reopen control updates the selected Money card', async () => {
-  const w = world();
-  w.source('lent', { section: 'Asha', month: '2026-08', amount: 50000 });
-  await open(w, 'lent');
-  w.api.mp.setupMoneyPage();
-  const button = { dataset: { mpCardState: 'inr|Asha', mpKind: 'lent', mpClosed: 'false' } };
-  await w.document.querySelector('#money-page').listeners.click({
-    target: { closest: selector => selector === '[data-mp-card-state]' ? button : null }
-  });
-  assert.ok(w.sections('2026-08').find(section => section.name === 'Asha').closed);
-
-  button.dataset.mpClosed = 'true';
-  await w.document.querySelector('#money-page').listeners.click({
-    target: { closest: selector => selector === '[data-mp-card-state]' ? button : null }
-  });
-  assert.equal(w.sections('2026-08').find(section => section.name === 'Asha').closed, undefined);
 });
 
 test('all view keeps money types separate and does not render add buttons inside boxes', async () => {
@@ -392,8 +327,8 @@ test('written-off and kept amounts reduce the balance but are neither colour', a
   w.api.mp.renderMoneyPage();
   const page = html(w, '#mp-boxes');
   assert.ok(page.includes('Gave up') && page.includes('Written off'));
-  const row = page.match(/class="pp-row mp-row ([^"]*)" data-mp-row="wo"/)[1];
-  assert.ok(!/is-theirs|is-mine/.test(row), 'neither colour');
+  assert.match(page, /data-entry-id="wo"/);
+  assert.doesNotMatch(page, /class="pp-row mp-row (?:mp-out|mp-in)/);
   // the subsection that counts differently cannot be used for a normal entry
   const refused = await w.api.mp.moneyAddEntry({ key: 'inr|Ravi', date: '2026-08-25', description: 'x', amount: 100, choice: 'Written off' });
   assert.match(refused.error, /counts differently/);
@@ -454,15 +389,10 @@ test('borrowed cards show entry notes and let you add and edit them', async () =
   await open(w, 'borrowed');
 
   assert.equal(box(w, 'borrowed', 'Cupboards').balance, 70000);
-  assert.match(html(w, '#mp-boxes'), /<b>Loan<\/b><button type="button" class="mp-note-toggle"/);
-  assert.match(html(w, '#mp-boxes'), /<div class="mp-notes-details"[^>]* hidden>/);
+  assert.match(html(w, '#mp-boxes'), new RegExp(`data-entry-id="${entry.id}"`));
+  assert.match(html(w, '#mp-boxes'), /<div class="ledger-notes" hidden>/);
   assert.doesNotMatch(html(w, '#mp-boxes'), /Details/);
-  assert.doesNotMatch(html(w, '#mp-boxes'), /<details[^>]*>\s*<div class="pp-row-detail mp-row-detail"/);
   assert.match(html(w, '#mp-boxes'), /Shelf/);
-  assert.doesNotMatch(html(w, '#mp-boxes'), /data-mp-note-add/);
-  w.api.mp.mpState.notesOpen[entry.id] = true;
-  w.api.mp.renderMoneyPage();
-  assert.match(html(w, '#mp-boxes'), /<div class="mp-notes-details"[^>]*data-mp-notes="[^"]+">/);
   assert.match(html(w, '#mp-boxes'), /Cabinet/);
   assert.match(html(w, '#mp-boxes'), /Wood/);
 
@@ -504,64 +434,18 @@ test('entries without notes do not toggle or show an empty-notes message when cl
   assert.doesNotMatch(html(w, '#mp-boxes'), new RegExp(`data-mp-notes="${entry.id}"`));
 });
 
-test('right-click adds notes, and double-click edits an existing note with delete available', async () => {
+test('Money notes render as standard month-card sub-entries', async () => {
   const w = world();
   const entry = w.source('borrowed', { section: 'Cupboards', description: 'Loan', amount: 70000 });
   const note = { id: 'existing-note', parentId: entry.id, property: entry.property, date: entry.date, section: entry.section, category: entry.category, description: 'Existing part', amount: 70000, type: 'net' };
   w.transactions.push(note);
   await open(w, 'borrowed');
-  w.api.mp.setupMoneyPage();
-  const page = w.document.querySelector('#money-page');
-  const menu = w.document.querySelector('#mp-menu');
-  const row = { dataset: { mpRow: entry.id, mpSub: 'Direct entries' } };
-  page.listeners.contextmenu({
-    target: { closest: selector => ({
-      '.mp-box': { dataset: { mpKey: 'inr|Cupboards', mpKind: 'borrowed' } },
-      '.mp-row': row,
-      '[data-mp-sub]': row
-    })[selector] || null },
-    preventDefault() {}, clientX: 40, clientY: 60
-  });
-  assert.match(menu.innerHTML, /Add note/);
-  assert.doesNotMatch(html(w, '#mp-boxes'), /data-mp-note-add/);
-  const addAction = { dataset: { mpAct: 'note-add', key: 'inr|Cupboards', sub: '', id: entry.id, kind: 'borrowed' } };
-  await page.listeners.click({ target: { closest: selector => selector === '[data-mp-act]' ? addAction : null } });
-  assert.match(html(w, '#mp-boxes'), new RegExp(`data-mp-note="${entry.id}"`));
-
-  const form = {
-    dataset: { mpNote: entry.id, mpKind: 'borrowed' },
-    elements: {
-      date: { value: '2026-08-12' }, description: { value: 'Cupboard door' },
-      place: { value: 'Kitchen' }, amount: { value: '200' }
-    },
-    matches: selector => selector === '[data-mp-note]',
-    querySelector: () => null
-  };
-  await page.listeners.submit({ preventDefault() {}, target: form });
-  assert.equal(w.transactions.find(row => row.parentId === entry.id && row.description === 'Cupboard door').place, 'Kitchen');
-  assert.equal(box(w, 'borrowed', 'Cupboards').balance, 90000);
-  assert.match(html(w, '#mp-boxes'), /Cupboard door/);
-
-  const notePanel = { hidden: false };
-  const entryTarget = {
-    dataset: { mpRow: entry.id },
-    parentElement: { querySelector: () => ({}) },
-    closest: selector => selector === '.mp-entry' ? { querySelector: () => notePanel } : null
-  };
-  const clickEntry = () => page.listeners.click({ target: { closest: selector => selector === '[data-mp-row]' ? entryTarget : null } });
-  await clickEntry();
-  assert.equal(w.api.mp.mpState.notesOpen[entry.id], false);
-  await clickEntry();
-  assert.equal(w.api.mp.mpState.notesOpen[entry.id], true);
-
-  const noteRow = { dataset: { mpNoteRow: note.id, mpParent: entry.id } };
-  page.listeners.dblclick({ target: { closest: selector => selector === '[data-mp-note-row]' ? noteRow : null } });
-  assert.match(html(w, '#mp-boxes'), /data-mp-note-id="existing-note"/);
-  assert.match(html(w, '#mp-boxes'), /data-mp-note-delete="existing-note"/);
-  assert.match(html(w, '#mp-boxes'), /name="date"/);
-  assert.match(html(w, '#mp-boxes'), /name="description"/);
-  assert.match(html(w, '#mp-boxes'), /name="place"/);
-  assert.match(html(w, '#mp-boxes'), /name="amount"/);
+  const page = html(w, '#mp-boxes');
+  assert.match(page, new RegExp(`data-entry-id="${entry.id}"`));
+  assert.match(page, /<div class="ledger-notes" hidden>/);
+  assert.match(page, /data-note-id="existing-note"/);
+  assert.match(page, /Existing part/);
+  assert.doesNotMatch(page, /data-mp-note=/);
 });
 
 test('the entry form is one line, opens empty, and says what the sign means for the kind', async () => {
@@ -579,66 +463,18 @@ test('the entry form is one line, opens empty, and says what the sign means for 
   }
 });
 
-test('right-click offers Add entry, Add subsection and Add section (and Change / Delete on an entry), each doing its job', async () => {
+test('Money month cards expose the shared section and subsection editing targets', async () => {
   const w = world();
   const row = w.source('lent', { section: 'Ravi', category: 'Laptop', description: 'First', amount: 100000, month: '2026-10', day: '05' });
+  w.source('lent', { section: 'Ravi', category: 'Laptop', description: 'Second', amount: 25000, month: '2026-10', day: '06' });
   await open(w, 'lent');
-  w.api.mp.setupMoneyPage();
-  const page = w.document.querySelector('#money-page');
-  const menu = w.document.querySelector('#mp-menu');
-  const ev = (matchers, extra = {}) => ({ target: { closest: sel => matchers[sel] ?? null }, preventDefault() {}, stopPropagation() {}, clientX: 40, clientY: 60, ...extra });
-  const field = (value = '') => ({ value, focus() {}, select() {} });
-  const err = { textContent: '', hidden: true };
-  // on an entry: all five
-  page.listeners.contextmenu(ev({ '.mp-box': { dataset: { mpKey: 'inr|Ravi' } }, '[data-mp-sub]': { dataset: { mpSub: 'Laptop' } }, '.mp-row': { dataset: { mpRow: row.id } } }));
-  assert.equal(menu.hidden, false);
-  for (const text of ['Add entry to Laptop', 'Add subsection', 'Add section', 'Change this entry', 'Delete this entry']) assert.ok(menu.innerHTML.includes(text), text);
-  // on the box itself: the three adds
-  page.listeners.contextmenu(ev({ '.mp-box': { dataset: { mpKey: 'inr|Ravi' } } }));
-  assert.ok(menu.innerHTML.includes('>Add entry<') || menu.innerHTML.includes('Add entry</span>'));
-  assert.ok(!menu.innerHTML.includes('Delete this entry'));
-  // on a subsection, the entry action is scoped to that subsection
-  page.listeners.contextmenu(ev({ '.mp-box': { dataset: { mpKey: 'inr|Ravi', mpKind: 'lent' } }, '[data-mp-sub]': { dataset: { mpSub: 'Laptop' } } }));
-  assert.ok(menu.innerHTML.includes('Add entry to Laptop'));
-  // on the empty list, section creation remains available without an add button
-  page.listeners.contextmenu(ev({ '#mp-boxes, #mp-empty': {} }));
-  assert.equal((menu.innerHTML.match(/data-mp-act=/g) || []).length, 1);
-  assert.ok(menu.innerHTML.includes('Add section'));
-  // typing in a field keeps the browser's own menu
-  let prevented = false;
-  page.listeners.contextmenu(ev({ 'input, select, textarea, form': {} }, { preventDefault() { prevented = true; } }));
-  assert.equal(prevented, false);
-  // Add entry to a subsection: a one-line form in that subsection's group
-  await page.listeners.click(ev({ '[data-mp-act]': { dataset: { mpAct: 'entry', key: 'inr|Ravi', sub: 'Laptop' } } }));
-  assert.equal(w.api.mp.mpState.formSub, 'Laptop');
-  assert.ok(html(w, '#mp-boxes').includes('data-mp-sub="Laptop"') && html(w, '#mp-boxes').includes('(in Laptop)'));
-  const addForm = { elements: { date: field('2026-10-09'), description: field('Second'), amount: field('-200') }, dataset: { mpAdd: 'inr|Ravi', mpSub: 'Laptop' }, matches: sel => sel === '[data-mp-add]', querySelector: () => err };
-  await page.listeners.submit({ preventDefault() {}, target: addForm });
-  const added = w.transactions.find(item => item.description === 'Second');
-  assert.equal(added.category, 'Laptop');
-  assert.equal(added.amount, -20000);
-  // Add subsection: its form, then the subsection exists (even with no entries)
-  await page.listeners.click(ev({ '[data-mp-act]': { dataset: { mpAct: 'sub', key: 'inr|Ravi', sub: '' } } }));
-  assert.equal(w.api.mp.mpState.subFor, 'inr|Ravi');
-  assert.ok(html(w, '#mp-boxes').includes('data-mp-newsub'));
-  const subForm = { elements: { name: field('Phone') }, dataset: { mpNewsub: 'inr|Ravi' }, matches: sel => sel === '[data-mp-newsub]', querySelector: () => err };
-  await page.listeners.submit({ preventDefault() {}, target: subForm });
-  assert.ok([...w.sections('2026-10').find(item => item.name === 'Ravi').subsections].includes('Phone'));
-  assert.equal(w.sections('2026-10').find(item => item.name === 'Ravi').roles.Phone, 'lend');
-  assert.ok(html(w, '#mp-boxes').includes('data-mp-sub="Phone"'), 'an empty subsection still shows');
-  const dup = await w.api.mp.moneyAddSubsection({ key: 'inr|Ravi', name: 'Phone' });
-  assert.match(dup.error, /already/);
-  assert.match((await w.api.mp.moneyAddSubsection({ key: 'inr|Ravi', name: '  ' })).error, /name/i);
-  assert.match((await w.api.mp.moneyAddSubsection({ key: 'inr|Nobody', name: 'x' })).error, /found/);
-  // Add section: the new-section form
-  await page.listeners.click(ev({ '[data-mp-act]': { dataset: { mpAct: 'section', key: 'inr|Ravi', sub: '' } } }));
-  assert.equal(w.api.mp.mpState.adding, true);
-  // Change / Delete on an entry
-  await page.listeners.click(ev({ '[data-mp-act]': { dataset: { mpAct: 'edit', key: 'inr|Ravi', sub: '', id: row.id } } }));
-  assert.equal(w.api.mp.mpState.editing, row.id);
-  await page.listeners.click(ev({ '[data-mp-act]': { dataset: { mpAct: 'delete', key: 'inr|Ravi', sub: '', id: row.id } } }));
-  assert.ok(!w.transactions.some(item => item.id === row.id));
-  assert.equal(menu.hidden, true, 'the menu closes after a choice');
+  const page = html(w, '#mp-boxes');
+  assert.match(page, /data-type="net"[^>]*data-section="Ravi"/);
+  assert.match(page, new RegExp(`data-category="Laptop"`));
+  assert.match(page, new RegExp(`data-entry-id="${row.id}"`));
+  assert.match(page, /data-toggle-entry/);
+  assert.match(page, /data-sortable/);
+  assert.doesNotMatch(page, /data-mp-act="entry"|data-mp-act="sub"/);
 });
 
 test('Enter moves to the next field and saves from the last', async () => {
@@ -707,63 +543,19 @@ test('clicking any entry of the month opens the right page at its box, including
   assert.ok(w.toasts.some(text => /not part of/.test(text)));
 });
 
-test('the page\'s context menu and forms: tabs, new section, entry form, signed amount, save, rename, inline cleared status, cancel', async () => {
+test('Money type tabs filter the shared month-card sections', async () => {
   const w = world();
   w.source('lent', { section: 'Ravi', description: 'Lent', amount: 80000 });
+  w.source('borrowed', { section: 'Asha', description: 'Borrowed', amount: 50000 });
   await open(w, 'lent');
   w.api.mp.setupMoneyPage();
   const page = w.document.querySelector('#money-page');
-  const ev = matchers => ({ target: { closest: sel => matchers[sel] ?? null, matches: () => false }, preventDefault() {}, stopPropagation() {} });
-  const field = (value = '') => ({ value, checked: false, focus() {}, select() {} });
-  const err = { textContent: '', hidden: true };
-  const formOf = (matches, dataset, elements) => ({ elements, dataset, matches: sel => sel === matches, querySelector: () => err });
-  await page.listeners.click(ev({ '.mp-kinds [data-mp-kind]': { dataset: { mpKind: 'borrowed' } } }));
+  assert.match(html(w, '#mp-boxes'), /Ravi/);
+  assert.doesNotMatch(html(w, '#mp-boxes'), /Asha/);
+  await page.listeners.click({ target: { closest: selector => selector === '.mp-kinds [data-mp-kind]' ? { dataset: { mpKind: 'borrowed' } } : null } });
   assert.equal(w.api.mp.mpState.kind, 'borrowed');
-  await page.listeners.click(ev({ '.mp-kinds [data-mp-kind]': { dataset: { mpKind: 'lent' } } }));
-  // a new section via right-click menu, then its entry form opens
-  await page.listeners.contextmenu({
-    target: { closest: selector => selector === '#mp-boxes, #mp-empty' ? {} : null },
-    preventDefault() {}, clientX: 20, clientY: 20
-  });
-  assert.ok(w.document.querySelector('#mp-menu').innerHTML.includes('Add section'));
-  await page.listeners.click(ev({ '[data-mp-act]': { dataset: { mpAct: 'section', key: '', sub: '', kind: 'lent' } } }));
-  assert.ok(html(w, '#mp-new').includes('data-mp-new'));
-  await page.listeners.submit({ preventDefault() {}, target: formOf('[data-mp-new]', {}, { currency: field('inr'), name: field('Asha'), date: field('2026-10-03') }) });
-  assert.ok(w.sections('2026-10').find(item => item.name === 'Asha'));
-  assert.equal(w.api.mp.mpState.form, 'inr|Asha', 'its entry form is open');
-  assert.ok(html(w, '#mp-boxes').includes('data-mp-add="inr|Asha"'));
-  // an entry typed with a minus: money taken back
-  const addForm = formOf('[data-mp-add]', { mpAdd: 'inr|Asha' }, { date: field('2026-10-04'), description: field('Handed over'), amount: field('-1,250'), where: field(''), newName: field('') });
-  await page.listeners.submit({ preventDefault() {}, target: addForm });
-  const row = w.transactions.find(item => item.description === 'Handed over');
-  assert.equal(row.amount, -125000);
-  assert.equal(w.api.mp.mpState.form, null, 'the form closes after saving');
-  // clicking a date field opens its calendar
-  let picked = 0;
-  await page.listeners.click(ev({ 'input[type="date"]': { showPicker() { picked += 1; } } }));
-  assert.equal(picked, 1);
-  // a bad amount keeps it open and says so
-  const badForm = formOf('[data-mp-add]', { mpAdd: 'inr|Asha' }, { ...addForm.elements, amount: field('abc') });
-  await page.listeners.submit({ preventDefault() {}, target: badForm });
-  assert.equal(err.hidden, false);
-  assert.match(err.textContent, /amount/i);
-  // rename
-  await page.listeners.click(ev({ '[data-mp-rename-open]': { dataset: { mpRenameOpen: 'inr|Asha' } } }));
-  assert.equal(w.api.mp.mpState.renaming, 'inr|Asha');
-  assert.ok(html(w, '#mp-boxes').includes('data-mp-rename="inr|Asha"'));
-  await page.listeners.submit({ preventDefault() {}, target: formOf('[data-mp-rename]', { mpRename: 'inr|Asha' }, { name: field('Asha K') }) });
-  assert.ok(w.sections('2026-10').find(item => item.name === 'Asha K'));
-  // cancel; cleared records remain in the same list
-  await page.listeners.click(ev({ '[data-mp-form]': { dataset: { mpForm: 'inr|Ravi' } } }));
-  assert.equal(w.api.mp.mpState.form, 'inr|Ravi');
-  await page.listeners.click(ev({ '[data-mp-cancel]': {} }));
-  assert.equal(w.api.mp.mpState.form, null);
-  assert.equal(html(w, '#mp-boxes').includes('Cleared'), false);
-  // deleting an entry through the edit form's trash
-  w.api.mp.mpState.editing = row.id;
-  await page.listeners.click(ev({ '[data-mp-delete]': { dataset: { mpDelete: row.id } } }));
-  assert.ok(!w.transactions.some(item => item.id === row.id));
-  assert.equal(w.api.mp.mpState.editing, '');
+  assert.match(html(w, '#mp-boxes'), /Asha/);
+  assert.doesNotMatch(html(w, '#mp-boxes'), /Ravi/);
 });
 
 test('view-only sign-ins see the pages but cannot change anything', async () => {

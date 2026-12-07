@@ -679,7 +679,7 @@
   // There is never more than one of each: a settlement is not a sibling of Income and Expenses any more, it is a
   // section inside Settlements, so the panel reads Expenses / Income / Settlements / Savings and nothing else.
   // Closed sections fold away into "Settled" at the bottom, where two or more of them can be merged into one.
-  const GroupBlock = (kind, sections, { mKey, property, title, blockRun = null, settledAccounts = [], sharedHistory = null }, state, ctx) => {
+  const GroupBlock = (kind, sections, { mKey, property, title, blockRun = null, settledAccounts = [], sharedHistory = null, force = false }, state, ctx) => {
     const group = GROUPS[kind];
     const heading = title || group.title;
     const l = state.ledgerDraft;
@@ -689,7 +689,7 @@
     // drawn at all. The first one is added from the currency header (press and hold, or its row menu).
     const yearlyShared = isYearKey(mKey) && kind === 'settlement'
       && (sharedHistory?.settled?.length || sharedHistory?.ongoing?.length) ? sharedHistory : null;
-    if (!sections.length && !newForm && !yearlyShared) return '';
+    if (!sections.length && !newForm && !yearlyShared && !force) return '';
     const open = sections.filter(section => !section._meta.closed);
     const done = sections.filter(section => section._meta.closed);
     // The block's own figures are its sections added up, each only where its own calculations set one.
@@ -844,7 +844,7 @@
         + TypeSection('income', byType.income, { mKey, property }, state, ctx, true)
       : TypeSection('income', byType.income, { mKey, property }, state, ctx, false, carryFor('income'), null, balancesFor('income'))
         + TypeSection('expense', byType.expense, { mKey, property }, state, ctx, true, carryFor('expense'), null, balancesFor('expense'))
-        + GROUPS_KINDS.map(kind => GroupBlock(kind, blocks.filter(section => section._meta.type === 'net' && groupOf(section).kind === kind), { mKey, property, title: m.blockNames?.[kind], blockRun: blockRun(kind), settledAccounts: m.settledAccounts?.[kind], sharedHistory: m.sharedHistory }, state, ctx)).join('')
+        + GROUPS_KINDS.map(kind => GroupBlock(kind, blocks.filter(section => section._meta.type === 'net' && groupOf(section).kind === kind), { mKey, property, title: m.blockNames?.[kind], blockRun: blockRun(kind), settledAccounts: m.settledAccounts?.[kind], sharedHistory: m.sharedHistory, force: state.moneyKind === kind || (state.moneyKind === 'all' && ['savings', 'hold', 'lent', 'borrowed'].includes(kind)) }, state, ctx)).join('')
         + other.map(section => TypeSection(section._meta.type, [section], { mKey, property }, state, ctx, false, null, { title: section._meta.id, section: section._meta.id, meta: section._meta })).join('');
     // The figures read the way a cash-flow statement does: what comes in, then what goes out, then what is set aside, then where it leaves
     // you. Money in is Income and Borrowed; money out is Expenses and Lent out; set aside is Savings and On hold; Balance closes the line.

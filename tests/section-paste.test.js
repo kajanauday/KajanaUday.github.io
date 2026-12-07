@@ -32,6 +32,7 @@ function world() {
     ExpenseStore, store, transactions, console, Intl, Date, Map, Set, Math, Number, String, Array, Object, JSON,
     window: { LedgerBlueprints: { DIRECT_SUBSECTION: 'Direct entries', GROUPS: {} } },
     CSS: { escape: text => String(text) }, document: { querySelector: () => null, querySelectorAll: () => [] },
+    moneyPageOpen: () => false,
     showToast: message => toasts.push(message), viewOnly: () => toasts.push('view only'),
     saveTransactions: () => {}, renderLedger: () => {}, regions: store.currencies, isViewer: false,
     assignSeries: () => {}, newSharedKey: prefix => `${prefix}x`, clearPicks: () => {}, ledgerCtx: { today: () => '2026-12-01' }

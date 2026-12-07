@@ -102,27 +102,26 @@
       <div class="year-tabs" id="year-tabs" role="group" aria-label="Year"></div>
     </div>
     <div class="month-ledger" id="month-ledger"></div>
-  </main>
-
-  <main class="people-page money-page" id="money-page" hidden>
-    <h1 class="sr-only">Lending, borrowing, holds and savings</h1>
-    <div class="pp-head">
-      <div class="pp-title"><p>Money</p></div>
-      <div class="pp-controls">
-        <div class="year-tabs mp-kinds" role="group" aria-label="Which money">
-          <button type="button" class="year-tab" data-mp-kind="all" aria-pressed="false" title="All money">All</button>
-          <button type="button" class="year-tab" data-mp-kind="lent" aria-pressed="true" title="Lending"><i class="ti ti-arrow-up-right" aria-hidden="true"></i> Lending</button>
-          <button type="button" class="year-tab" data-mp-kind="borrowed" aria-pressed="false" title="Borrowing"><i class="ti ti-arrow-down-left" aria-hidden="true"></i> Borrowing</button>
-          <button type="button" class="year-tab" data-mp-kind="hold" aria-pressed="false" title="On hold"><i class="ti ti-lock" aria-hidden="true"></i> Hold</button>
-          <button type="button" class="year-tab" data-mp-kind="savings" aria-pressed="false" title="Savings"><i class="ti ti-pig-money" aria-hidden="true"></i> Savings</button>
+    <section class="people-page money-page" id="money-page" hidden>
+      <h1 class="sr-only">Lending, borrowing, holds and savings</h1>
+      <div class="pp-head">
+        <div class="pp-title"><p>Money</p></div>
+        <div class="pp-controls">
+          <div class="year-tabs mp-kinds" role="group" aria-label="Which money">
+            <button type="button" class="year-tab" data-mp-kind="all" aria-pressed="false" title="All money">All</button>
+            <button type="button" class="year-tab" data-mp-kind="lent" aria-pressed="true" title="Lending"><i class="ti ti-arrow-up-right" aria-hidden="true"></i> Lending</button>
+            <button type="button" class="year-tab" data-mp-kind="borrowed" aria-pressed="false" title="Borrowing"><i class="ti ti-arrow-down-left" aria-hidden="true"></i> Borrowing</button>
+            <button type="button" class="year-tab" data-mp-kind="hold" aria-pressed="false" title="On hold"><i class="ti ti-lock" aria-hidden="true"></i> Hold</button>
+            <button type="button" class="year-tab" data-mp-kind="savings" aria-pressed="false" title="Savings"><i class="ti ti-pig-money" aria-hidden="true"></i> Savings</button>
+          </div>
+          <button type="button" class="quiet-button mp-add-card" data-mp-add-card aria-expanded="false"><i class="ti ti-plus" aria-hidden="true"></i> Add card</button>
         </div>
-        <button type="button" class="quiet-button mp-add-card" data-mp-add-card aria-expanded="false"><i class="ti ti-plus" aria-hidden="true"></i> Add card</button>
       </div>
-    </div>
-    <div class="pp-new" id="mp-new"></div>
-    <div class="mp-menu" id="mp-menu" role="menu" hidden></div>
-    <p class="pp-empty" id="mp-empty" hidden></p>
-    <div class="ledger-panels pp-boxes" id="mp-boxes"></div>
+      <div class="pp-new" id="mp-new"></div>
+      <div class="mp-menu" id="mp-menu" role="menu" hidden></div>
+      <p class="pp-empty" id="mp-empty" hidden></p>
+      <div class="month-group month-list pp-boxes" id="mp-boxes"></div>
+    </section>
   </main>
 
   <main class="people-page group-page" id="groups-page" hidden>

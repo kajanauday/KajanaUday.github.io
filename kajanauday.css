@@ -2592,6 +2592,8 @@ details.shared-settle[open] > summary i { transform: rotate(90deg); }
 /* ---- People: the full settle-up page. One .ledger-panel box per person, so it takes the JPY/INR card look and both themes. ---- */
 .ledger[hidden], .people-page[hidden], .pp-settle[hidden], .pp-settled[hidden], .pp-cap-detail[hidden] { display: none !important; }
 .people-page { width: min(1440px, 100%); display: grid; gap: 12px; margin: 0 auto; padding: 14px clamp(14px, 2vw, 24px) 40px; }
+#ledger > .money-page { width: 100%; margin: 0; padding: 0; }
+#mp-boxes { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .pp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .pp-title p { margin: 0; color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 .pp-title h2 { margin: 0; font-size: 21px; }

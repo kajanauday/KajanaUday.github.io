@@ -9,6 +9,7 @@ const vm = require('vm');
 
 globalThis.SharedLedger = require('../../shared-ledger.js');
 require('../../data-layer.js');
+require('../../component-blueprints.js');
 const { ExpenseStore } = globalThis;
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'kajanauday.js'), 'utf8');
 
@@ -74,13 +75,30 @@ function world({ viewer = false } = {}) {
       return notes.length ? notes.reduce((sum, item) => sum + Number(item.amount), 0) : Number(row.amount);
     }
   };
+  store.transactions = transactions;
+  store.items = (year, property, monthIndex) => transactions.filter(item => item.property === property && item.date.startsWith(`${year}-${String(monthIndex + 1).padStart(2, '0')}`));
+  store.monthTotals = () => ({ income: 0, expenses: 0, closing: 0, carried: 0, holdings: { saved: 0, held: 0, lent: 0, borrowed: 0, repaidBorrowed: 0 } });
+  store.blockNames = () => ({});
+  store.blockCalcs = () => ({});
+  store.carriedFrom = () => '';
+  store.eventName = () => '';
+  store.monthCurrencies = () => Object.keys(store.currencies);
+  store.monthNode = year => monthsSet.has(String(year)) ? { metadata: { entries: 1 } } : null;
+  store.country = ExpenseStore.prototype.country;
+  store.groupIntoSections = ExpenseStore.prototype.groupIntoSections;
+  store.buildSection = ExpenseStore.prototype.buildSection;
+  store.buildEntry = ExpenseStore.prototype.buildEntry;
+  store.currencies.inr.name = 'India';
+  store.currencies.inr.color = 'india';
+  store.currencies.jpy.name = 'Japan';
+  store.currencies.jpy.color = 'japan';
   let seq = 0;
   const context = vm.createContext({
-    ExpenseStore, document, window: { scrollTo() {}, addEventListener() {}, confirm: message => { confirmations.push(message); return true; }, LedgerBlueprints: { DIRECT_SUBSECTION: 'Direct entries', GROUPS: { savings: { title: 'Savings', one: 'savings pot' }, hold: { title: 'On hold', one: 'hold' }, lent: { title: 'Lent out', one: 'lending' }, borrowed: { title: 'Borrowed', one: 'borrowing' }, settlement: { title: 'Settlements', one: 'settlement' } } } },
+    ExpenseStore, document, window: { scrollTo() {}, addEventListener() {}, confirm: message => { confirmations.push(message); return true; }, LedgerBlueprints: globalThis.LedgerBlueprints },
     location: { hash: '' }, history: { pushState() {}, back() {} },
     console, Intl, Date, Promise, Map, Set, Math, Number, String, Array, Object, JSON,
     currentMonth: new Date(2026, 9, 1),
-    store, transactions, SHORT_MONTHS: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    store, transactions, sectionsByMonth, SHORT_MONTHS: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
     showToast: message => toasts.push(message), viewOnly: () => toasts.push('view only'),
     trackSave: () => {}, saveTransactions: () => {}, renderLedger: () => {},
     newRowId: () => `row-${++seq}`, newSharedKey: prefix => `${prefix}${++seq}`,
@@ -91,12 +109,29 @@ function world({ viewer = false } = {}) {
     peoplePageOpen: () => false, closePeoplePage: () => {}, groupsPageOpen: () => false, closeGroupsPage: () => {}, markTopBar: () => {},
     deleteRow: ({ entryId }) => { for (let i = transactions.length - 1; i >= 0; i--) if (transactions[i].id === entryId || transactions[i].parentId === entryId) transactions.splice(i, 1); },
     monthLabel: date => `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][date.getMonth()]} ${date.getFullYear()}`,
-    formatMoney: minor => String(Number(minor) / 100)
+    formatMoney: minor => String(Number(minor) / 100),
+    ledgerCtx: {
+      fmt: minor => String(Number(minor) / 100), compact: minor => String(Number(minor) / 100),
+      esc: text => String(text ?? ''), dayLabel: date => date, keyOf: (year, month) => `${year}-${String(month + 1).padStart(2, '0')}`,
+      catKey: (...parts) => parts.join('|'), monthLabel: date => `${date.getMonth() + 1}/${date.getFullYear()}`,
+      regions: store.currencies, sharedSeries: () => null, groupMarks: () => '', payerStats: () => ({ targets: [] }),
+      receiverStats: () => ({ due: 0, paid: 0 }), linkJumps: () => [], repayUse: () => null,
+      sharedOwed: () => null, sharedPaid: () => [], exact: minor => String(Number(minor) / 100), today: () => '2026-10-01'
+    }
   });
   vm.runInContext(`
     const keyOf = (year, month) => year + '-' + String(month + 1).padStart(2, '0');
     const yearMonthOf = mKey => [Number(mKey.slice(0, 4)), Number(mKey.slice(5, 7)) - 1];
     const catKey = (month, property, section, category) => [month, property, section, category].join('|');
+    const markPicks = () => {};
+    const B = () => window.LedgerBlueprints;
+    const expandedEntries = new Set(), expandedMonths = new Set(), monthCurrencies = new Map();
+    let currencyView = 'both';
+    const renderState = () => ({ expandedEntries, expandedMonths, monthCurrencies: {}, currencyView, ledgerDraft, entryDraft, subEntryDraftParentId, editDraft, sortModes, moneyKind: mpState.open ? mpState.kind : '' });
+    const ledgerRenderer = {
+      monthOrder: year => [...new Set([9, ...[...sectionsByMonth.keys()].filter(key => key.startsWith(String(year) + '-')).map(key => Number(key.slice(5, 7)) - 1), ...transactions.filter(item => item.date.startsWith(String(year) + '-')).map(item => Number(item.date.slice(5, 7)) - 1)])].sort((a, b) => b - a),
+      monthSummary: (year, month, currencies, isFuture) => B().MonthSummary(currencies.map(property => ({ property, income: 0, expense: 0, balance: 0, saved: 0, held: 0, lent: 0, borrowed: 0 })), { isFuture, daysAway: 0, slots: currencies }, ledgerCtx)
+    };
     const panelScope = (mKey, property) => { const [year, monthIndex] = yearMonthOf(mKey); return { own: () => store.ownSections(year, monthIndex, property), sections: () => store.ownSections(year, monthIndex, property), save: () => store.saveMonthSections(year, monthIndex, property, store.ownSections(year, monthIndex, property)), label: mKey, match: () => true }; };
     let ledgerDraft = null, entryDraft = null, subEntryDraftParentId = null, editDraft = null, revealKey = null;
     const hasDraft = () => Boolean(ledgerDraft || entryDraft || subEntryDraftParentId || editDraft);

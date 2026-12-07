@@ -993,7 +993,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       menu.hidden = true;
       toggle.setAttribute('aria-expanded', 'false');
     }
-    const renderState = () => ({ expandedEntries, expandedMonths, monthCurrencies: Object.fromEntries(monthCurrencies), currencyView, entryDraft, subEntryDraftParentId, ledgerDraft, editDraft, sortModes });
+    const renderState = () => ({ expandedEntries, expandedMonths, monthCurrencies: Object.fromEntries(monthCurrencies), currencyView, entryDraft, subEntryDraftParentId, ledgerDraft, editDraft, sortModes, moneyKind: mpState.open ? mpState.kind : '' });
     const B = () => window.LedgerBlueprints;
     const ledgerCtx = {
       fmt: formatMoney, compact: compactMoney, esc: escapeHtml, dayLabel, keyOf, catKey, monthLabel, regions,
@@ -1070,6 +1070,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       focusDrafts(host);
       fitSummaryColumns();
       applySyncMarks();
+      if (moneyPageOpen()) renderMoneyPage();
       if (!loadMissing) return;
       loadOpenMonths(year);
       if (!specialMode && expandedMonths.has(`yr:${year}`)) loadYearForCard(year);
@@ -4936,7 +4937,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       borrowed: { first: 'Borrowed', less: 'Repaid' }, lent: { first: 'Lent out', less: 'Returned' },
       hold: { first: 'On hold', less: 'Returned' }, savings: { first: 'Saved', less: 'Withdrawn' }
     };
-    const mpState = { kind: 'lent', open: false, form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', notesOpen: {}, adding: false, addingKind: '', renaming: '', renamingKind: '', menu: null, flowOpen: {}, subOpen: {} };
+    const mpState = { kind: 'lent', open: false, form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', notesOpen: {}, adding: false, addingKind: '', renaming: '', renamingKind: '', menu: null, flowOpen: {}, subOpen: {}, monthOpen: {} };
     const moneyPageEl = () => document.querySelector('#money-page');
     const moneyPageOpen = () => Boolean(mpState.open && moneyPageEl() && !moneyPageEl().hidden);
     // Which way the money moves for an entry of a role: 'out' leaves me, 'in' comes to me, '' neither (an explanation, such as a write-off).
@@ -5138,14 +5139,52 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     function renderMoneyPage() {
       const kind = mpState.kind;
       const allKinds = kind === 'all';
-      const kinds = allKinds ? Object.keys(MONEY_PAGES) : [kind];
-      const groups = kinds.map(item => ({ kind: item, boxes: moneyBoxes(item) }));
-      const boxes = groups.flatMap(group => group.boxes.map(box => ({ ...box, moneyKind: group.kind })));
+      const state = renderState();
       const boxesEl = document.querySelector('#mp-boxes');
-      boxesEl.querySelectorAll('[data-mp-flow]').forEach(flow => { mpState.flowOpen[flow.dataset.mpFlow] = flow.open; });
-      boxesEl.querySelectorAll('[data-mp-subsection]').forEach(sub => { mpState.subOpen[sub.dataset.mpSubsection] = sub.open; });
-      boxesEl.querySelectorAll('[data-mp-notes]').forEach(notes => {
-        if (!Object.hasOwn(mpState.notesOpen, notes.dataset.mpNotes)) mpState.notesOpen[notes.dataset.mpNotes] = !notes.hidden;
+      if (!boxesEl) return [];
+      const openCategories = new Map([...boxesEl.querySelectorAll('.ledger-cat')].map(item => [item.dataset.key, item.open]));
+      const openSections = new Map([...boxesEl.querySelectorAll('details.ledger-type-section:not(.is-group)')].map(item => [item.dataset.key, item.open]));
+      const openGroups = new Map([...boxesEl.querySelectorAll('details.ledger-type-section.is-group')].map(item => [item.dataset.key, item.open]));
+      const years = store.yearIds().map(Number).sort((a, b) => b - a);
+      const blocks = [];
+      let sectionCount = 0;
+      years.forEach(year => {
+        const months = ledgerRenderer.monthOrder(year);
+        const thisMonth = currentMonth.getFullYear() === year ? currentMonth.getMonth() : -1;
+        if (thisMonth >= 0 && !months.includes(thisMonth) && store.monthNode(year, thisMonth)) months.unshift(thisMonth);
+        months.forEach(monthIndex => {
+          const mKey = keyOf(year, monthIndex);
+          const currencies = store.monthCurrencies(year, monthIndex);
+          const filtered = currencies.map(property => {
+            const country = store.country(year, monthIndex, property);
+            const sections = Object.fromEntries(Object.entries(country.sections).filter(([, section]) => {
+              const sectionKind = section._meta.type === 'net' ? ExpenseStore.sectionKind({ type: 'net', kind: section._meta.kind }) : '';
+              if (!MONEY_PAGES[sectionKind] || (!allKinds && sectionKind !== kind)) return false;
+              sectionCount += 1;
+              return true;
+            }));
+            return { property, country: { ...country, sections } };
+          });
+          const visible = filtered.filter(() => currencies.length > 0);
+          if (!visible.length) return;
+          const today = new Date();
+          const isFuture = new Date(year, monthIndex, 1) > today;
+          const panelsHtml = visible.map(({ country }) => B().CurrencyPanel(country, { year, monthIndex }, state, ledgerCtx)).join('');
+          const summaryHtml = ledgerRenderer.monthSummary(year, monthIndex, currencies, isFuture);
+          const monthHtml = B().MonthBlock({
+            mKey,
+            label: monthLabel(new Date(year, monthIndex, 1)),
+            name: ExpenseStore.MONTH_NAMES[monthIndex],
+            open: mpState.monthOpen?.[mKey] !== false,
+            isNow: year === today.getFullYear() && monthIndex === today.getMonth(),
+            isFuture,
+            isEmpty: !store.monthNode(year, monthIndex)?.metadata.entries,
+            summaryHtml,
+            panelsHtml: mpState.monthOpen?.[mKey] === false ? '' : panelsHtml,
+            single: visible.length <= 1
+          }).replace('data-toggle-month=', 'data-money-month-toggle=');
+          blocks.push(monthHtml);
+        });
       });
       document.querySelectorAll('.mp-kinds [data-mp-kind]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mpKind === kind)));
       document.querySelector('#mp-new').innerHTML = !isViewer && mpState.adding ? moneyNewPaneHtml(mpState.addingKind || (allKinds ? 'lent' : kind), allKinds) : '';
@@ -5154,10 +5193,21 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         addCard.hidden = isViewer;
         addCard.setAttribute('aria-expanded', String(Boolean(mpState.adding)));
       }
-      boxesEl.innerHTML = groups.map(group => group.boxes.map(box => moneyBoxHtml(box, group.kind)).join('')).join('');
-      document.querySelector('#mp-empty').hidden = boxes.length > 0;
-      document.querySelector('#mp-empty').textContent = allKinds ? 'No money sections yet.' : MONEY_PAGES[kind].none;
-      return boxes;
+      boxesEl.innerHTML = blocks.join('');
+      boxesEl.querySelectorAll('.ledger-cat').forEach(item => {
+        if (openCategories.get(item.dataset.key)) item.open = true;
+      });
+      boxesEl.querySelectorAll('details.ledger-type-section:not(.is-group)').forEach(item => {
+        if (openSections.get(item.dataset.key)) item.open = true;
+      });
+      boxesEl.querySelectorAll('details.ledger-type-section.is-group').forEach(item => {
+        if (openGroups.get(item.dataset.key)) item.open = true;
+      });
+      const empty = document.querySelector('#mp-empty');
+      empty.hidden = sectionCount > 0;
+      empty.textContent = allKinds ? 'No money sections yet. Add one from a month card.' : MONEY_PAGES[kind].none;
+      markPicks();
+      return blocks;
     }
     // The section of a kind in one month, made if it is not there: the same name and kind the page's box has, so the month card shows it too.
     // Returns { section } or { error }.
@@ -5431,7 +5481,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         subFor: '',
         editing: ''
       });
-      document.querySelector('#ledger').hidden = true;
+      document.querySelector('.year-bar').hidden = true;
+      document.querySelector('#month-ledger').hidden = true;
       moneyPageEl().hidden = false;
       markTopBar();
       renderMoneyPage();
@@ -5445,7 +5496,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       mpState.open = false;
       moneyPageEl().hidden = true;
       Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' });
-      document.querySelector('#ledger').hidden = false;
+      document.querySelector('.year-bar').hidden = false;
+      document.querySelector('#month-ledger').hidden = false;
       markTopBar();
       if (!fromHistory && /^#money/.test(location.hash)) history.back();
     }
@@ -5462,6 +5514,15 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const shout = (form, message) => { const error = form.querySelector('.settings-error'); if (error) { error.textContent = message; error.hidden = false; } };
       const done = async message => { Object.assign(mpState, { form: null, formSub: '', formKind: '', subFor: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); renderMoneyPage(); renderLedger(); showToast(message); };
       page.addEventListener('click', async event => {
+        const monthToggle = event.target.closest('[data-money-month-toggle]');
+        if (monthToggle) {
+          event.preventDefault();
+          event.stopPropagation();
+          const month = monthToggle.dataset.moneyMonthToggle;
+          mpState.monthOpen[month] = mpState.monthOpen[month] === false;
+          renderMoneyPage();
+          return;
+        }
         // A date field opens its calendar wherever it is clicked, not only on its little icon.
         const dateField = event.target.closest('input[type="date"]');
         if (dateField) { try { dateField.showPicker?.(); } catch (error) { /* The browser picks its own way. */ } return; }
@@ -5588,6 +5649,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const closeMenu = () => { const el = menu(); if (el) { el.hidden = true; el.innerHTML = ''; } };
       page.addEventListener('contextmenu', event => {
         if (isViewer || event.target.closest('input, select, textarea, form')) return;
+        if (event.target.closest('.month-block')) return;
         const boxEl = event.target.closest('.mp-box');
         const emptyArea = event.target.closest('#mp-boxes, #mp-empty');
         if (!boxEl && !emptyArea) return;
@@ -7696,9 +7758,10 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
     }
     // Marks the picked rows in the ledger. Called after every redraw, so a pick survives saving an entry.
     function markPicks() {
-      document.querySelectorAll('#ledger .is-picked').forEach(el => el.classList.remove('is-picked'));
+      const root = moneyPageOpen() ? '#money-page' : '#ledger';
+      document.querySelectorAll(`${root} .is-picked`).forEach(el => el.classList.remove('is-picked'));
       if (!pickCount()) return;
-      const panel = document.querySelector(`.month-block[data-month-key="${CSS.escape(picks.mKey)}"] .ledger-panel[data-property="${CSS.escape(picks.property)}"]`);
+      const panel = document.querySelector(`${root} .month-block[data-month-key="${CSS.escape(picks.mKey)}"] .ledger-panel[data-property="${CSS.escape(picks.property)}"]`);
       if (!panel) return;
       picks.items.forEach(item => {
         const row = item.kind === 'entry'
@@ -8232,7 +8295,8 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           : ['section', 'subsection'].includes(kind) ? moneyKindForLedgerSection(mKey, property, target.section)
             : ['entry', 'note'].includes(kind) ? moneyKindForLedgerEntry(kind === 'note' ? target.parentId : target.id)
               : '';
-      if (moneyKind && ['group', 'section', 'subsection', 'entry', 'note'].includes(kind)) {
+      const inMoneyPage = Boolean(target.row?.closest?.('#money-page'));
+      if (!inMoneyPage && moneyKind && ['group', 'section', 'subsection', 'entry', 'note'].includes(kind)) {
         let sectionName = target.section || '';
         if (kind === 'entry' || kind === 'note') {
           const item = transactions.find(row => row.id === (kind === 'note' ? target.parentId : target.id));
@@ -8316,6 +8380,18 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         ]);
       }
       if (kind === 'panel') {
+        if (inMoneyPage) {
+          const kinds = mpState.kind === 'all' ? Object.keys(MONEY_PAGES) : [mpState.kind];
+          return write(kinds.map(kindKey => ({
+            icon: MONEY_PAGES[kindKey].icon,
+            label: `Add ${window.LedgerBlueprints.GROUPS[kindKey].one}`,
+            run: () => {
+              ledgerDraft = { month: mKey, property, newSection: kindKey };
+              renderLedger();
+              showToast(`Name the ${window.LedgerBlueprints.GROUPS[kindKey].one}.`);
+            }
+          })).concat(pasteAction));
+        }
         const startBlock = () => {
           if (hasDraft()) return showToast('Save or cancel the current inline edit first.');
           ledgerDraft = { month: mKey, property, newSection: 'settlement' };
