@@ -156,6 +156,37 @@ test('Money topic context actions omit the old repayment and add-more shortcuts'
   }
 });
 
+test('long-pressing a Money topic opens its touch menu', async () => {
+  const w = world();
+  w.source('lent', { section: 'Accounts', category: 'A', description: 'First', amount: 50000 });
+  const page = w.document.querySelector('#money-page');
+  w.api.mp.setupMoneyPage();
+  const boxEl = { dataset: { mpKey: 'inr|Accounts', mpKind: 'lent' } };
+  const target = { closest: selector => ({
+    'input, select, textarea, form': null,
+    '.month-block': null,
+    '.mp-box': boxEl,
+    '#mp-boxes, #mp-empty': null
+  })[selector] ?? null };
+
+  page.listeners.touchstart({
+    target,
+    touches: [{ pageX: 120, pageY: 240, clientX: 120, clientY: 240 }]
+  });
+  let contextPrevented = false;
+  page.listeners.contextmenu({ target, preventDefault() { contextPrevented = true; } });
+  page.listeners.touchcancel();
+  assert.equal(contextPrevented, true, 'the browser context menu during a hold is suppressed without cancelling the hold');
+  await new Promise(resolve => setTimeout(resolve, 850));
+
+  const menu = w.document.querySelector('#mp-menu');
+  assert.equal(menu.hidden, false);
+  assert.equal(menu.classList.contains('is-touch-menu'), true);
+  assert.match(menu.innerHTML, /data-mp-act="entry"/);
+  assert.match(menu.innerHTML, /data-mp-act="topic-state"/);
+  page.listeners.touchend();
+});
+
 test('Money sections and subsections use the month ledger expandable hierarchy', async () => {
   for (const [kind] of KINDS) {
     const w = world();

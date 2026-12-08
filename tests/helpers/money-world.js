@@ -31,7 +31,8 @@ const constLine = name => { const m = src.match(new RegExp(`\\n    const ${name}
 function fakeDocument() {
   const els = new Map();
   const make = sel => {
-    const el = { sel, textContent: '', innerHTML: '', hidden: false, dataset: {}, value: '', checked: false, listeners: {}, style: {}, setAttribute() {}, classList: { add() {}, remove() {} }, scrollIntoView() {}, showModal() { this.open = true; }, close() { this.open = false; }, focus() {}, addEventListener(type, fn) { this.listeners[type] = fn; }, querySelector: s => make(`${sel} ${s}`), querySelectorAll: () => [] };
+    const classes = new Set();
+    const el = { sel, textContent: '', innerHTML: '', hidden: false, dataset: {}, value: '', checked: false, listeners: {}, style: {}, setAttribute() {}, classList: { add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, toggle(name, force) { if (force ?? !classes.has(name)) classes.add(name); else classes.delete(name); }, contains(name) { return classes.has(name); } }, scrollIntoView() {}, showModal() { this.open = true; }, close() { this.open = false; }, focus() {}, addEventListener(type, fn) { this.listeners[type] = fn; }, querySelector: s => make(`${sel} ${s}`), querySelectorAll: () => [] };
     if (sel === '#close-form') el.elements = {
       date: { value: '', focus() {} }, amount: { value: '', disabled: false, focus() {} },
       paymentMode: { value: 'full' }, remainderTreatment: { value: 'carry' }, label: { value: '', focus() {} }
@@ -99,7 +100,7 @@ function world({ viewer = false } = {}) {
   const context = vm.createContext({
     ExpenseStore, document, window: { scrollTo() {}, addEventListener() {}, confirm: message => { confirmations.push(message); return true; }, LedgerBlueprints: globalThis.LedgerBlueprints },
     location: { hash: '' }, history: { pushState() {}, back() {} },
-    console, Intl, Date, Promise, Map, Set, Math, Number, String, Array, Object, JSON,
+    console, Intl, Date, Promise, Map, Set, Math, Number, String, Array, Object, JSON, setTimeout, clearTimeout,
     currentMonth: new Date(2026, 9, 1),
     store, transactions, sectionsByMonth, SHORT_MONTHS: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
     showToast: message => toasts.push(message), viewOnly: () => toasts.push('view only'),

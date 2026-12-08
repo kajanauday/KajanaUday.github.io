@@ -5799,6 +5799,12 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       const shout = (form, message) => { const error = form.querySelector('.settings-error'); if (error) { error.textContent = message; error.hidden = false; } };
       const done = async message => { Object.assign(mpState, { form: null, formSub: '', formSide: '', formKind: '', subFor: '', subSide: '', subKind: '', editing: '', editingKind: '', noteForm: '', noteEditing: '', adding: false, addingKind: '', renaming: '', renamingKind: '' }); renderMoneyPage(); renderLedger(); showToast(message); };
       page.addEventListener('click', async event => {
+        if (Date.now() < suppressTouchClickUntil && !event.target.closest('#mp-menu')) {
+          event.preventDefault();
+          event.stopPropagation();
+          suppressTouchClickUntil = 0;
+          return;
+        }
         const monthToggle = event.target.closest('[data-money-month-toggle]');
         if (monthToggle) {
           event.preventDefault();
@@ -5959,7 +5965,21 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       // Right-click adds in the selected hierarchy and changes or deletes entries.
       const menu = () => document.querySelector('#mp-menu');
       const closeMenu = () => { const el = menu(); if (el) { el.hidden = true; el.innerHTML = ''; } };
-      page.addEventListener('contextmenu', event => {
+      let longPressTimer = null;
+      let longPressTarget = null;
+      let longPressStart = null;
+      let longPressActive = false;
+      let contextMenuDuringPress = false;
+      let suppressTouchClickUntil = 0;
+      const LONG_PRESS_DURATION = 800;
+      const LONG_PRESS_MOVE_THRESHOLD = 10;
+      const cancelLongPress = () => {
+        if (longPressTimer) clearTimeout(longPressTimer);
+        longPressTimer = null;
+        longPressTarget = null;
+        longPressStart = null;
+      };
+      const openContextMenu = (event, touch = false) => {
         if (isViewer || event.target.closest('input, select, textarea, form')) return;
         if (event.target.closest('.month-block')) return;
         const boxEl = event.target.closest('.mp-box');
@@ -6008,10 +6028,67 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
             ...topicActions,
             ...(moneyTopicClipboard?.cut ? [item('cancel-cut', 'x', 'Cancel cut')] : [])
           ].join('') : item('section', 'layout-list', 'Add section');
+        el.classList.toggle('is-touch-menu', touch);
         el.style.left = `${Math.max(8, Math.min(event.clientX || 0, (window.innerWidth || 1200) - 230))}px`;
         el.style.top = `${Math.max(8, Math.min(event.clientY || 0, (window.innerHeight || 800) - 240))}px`;
         el.hidden = false;
+      };
+      page.addEventListener('contextmenu', event => {
+        if (longPressTimer || longPressActive) {
+          contextMenuDuringPress = Boolean(longPressTimer);
+          event.preventDefault();
+          return;
+        }
+        openContextMenu(event);
       });
+      page.addEventListener('touchstart', event => {
+        cancelLongPress();
+        longPressActive = false;
+        contextMenuDuringPress = false;
+        suppressTouchClickUntil = 0;
+        if (isViewer || event.touches?.length > 1) return;
+        const target = event.target;
+        if (target.closest('input, select, textarea, form') || target.closest('.month-block')) return;
+        if (!target.closest('.mp-box') && !target.closest('#mp-boxes, #mp-empty')) return;
+        const point = event.touches?.[0] || event.changedTouches?.[0];
+        if (!point) return;
+        longPressTarget = target;
+        longPressStart = { x: point.pageX, y: point.pageY };
+        longPressTimer = setTimeout(() => {
+          longPressTimer = null;
+          longPressActive = true;
+          suppressTouchClickUntil = Date.now() + 1200;
+          const pressTarget = longPressTarget;
+          longPressTarget = null;
+          openContextMenu({
+            target: pressTarget,
+            clientX: point.clientX,
+            clientY: point.clientY,
+            preventDefault() {}
+          }, true);
+        }, LONG_PRESS_DURATION);
+      }, { passive: true });
+      const endLongPress = () => {
+        cancelLongPress();
+        longPressActive = false;
+        contextMenuDuringPress = false;
+      };
+      const handleTouchCancel = () => {
+        if (contextMenuDuringPress) return;
+        endLongPress();
+      };
+      page.addEventListener('touchend', endLongPress);
+      page.addEventListener('touchcancel', handleTouchCancel);
+      window.addEventListener('pointerup', event => {
+        if (event.pointerType !== 'mouse') endLongPress();
+      });
+      window.addEventListener('pointercancel', handleTouchCancel);
+      window.addEventListener('touchmove', event => {
+        if (!longPressTimer || !longPressStart) return;
+        const point = event.touches?.[0] || event.changedTouches?.[0];
+        if (!point || Math.abs(point.pageX - longPressStart.x) > LONG_PRESS_MOVE_THRESHOLD ||
+            Math.abs(point.pageY - longPressStart.y) > LONG_PRESS_MOVE_THRESHOLD) cancelLongPress();
+      }, { passive: true });
       // Enter goes to the next field of a one-line form, and saves from the last.
       page.addEventListener('keydown', event => {
         if (event.key !== 'Enter' || event.target.tagName === 'BUTTON') return;
