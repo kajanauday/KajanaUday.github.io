@@ -173,6 +173,7 @@ test('long-pressing a Money topic opens its touch menu', async () => {
     target,
     touches: [{ pageX: 120, pageY: 240, clientX: 120, clientY: 240 }]
   });
+  assert.equal(page.classList.contains('mp-touch-pressing'), true);
   let contextPrevented = false;
   page.listeners.contextmenu({ target, preventDefault() { contextPrevented = true; } });
   page.listeners.touchcancel();
@@ -185,6 +186,7 @@ test('long-pressing a Money topic opens its touch menu', async () => {
   assert.match(menu.innerHTML, /data-mp-act="entry"/);
   assert.match(menu.innerHTML, /data-mp-act="topic-state"/);
   page.listeners.touchend();
+  assert.equal(page.classList.contains('mp-touch-pressing'), false);
 });
 
 test('Money sections and subsections use the month ledger expandable hierarchy', async () => {
@@ -669,8 +671,28 @@ test('Money notes render in the topic entry detail', async () => {
   assert.match(page, new RegExp(`data-mp-row="${entry.id}"`));
   assert.match(page, new RegExp(`data-mp-note-row="existing-note"`));
   assert.match(page, new RegExp(`data-mp-notes="${entry.id}"`));
+  assert.match(page, new RegExp(`data-mp-notes-toggle="${entry.id}" aria-expanded="false"[^>]*><i class="ti ti-chevron-right"`));
+  assert.doesNotMatch(page, /ti-notes/);
   assert.match(page, /Existing part/);
   assert.doesNotMatch(page, /data-mp-note=/);
+
+  const moneyPage = w.document.querySelector('#money-page');
+  w.api.mp.setupMoneyPage();
+  const notesPanel = { hidden: true };
+  const toggle = {
+    dataset: { mpNotesToggle: entry.id },
+    setAttribute(name, value) { this[name] = value; },
+    closest: selector => selector === '.mp-entry' ? { querySelector: name => name === '[data-mp-notes]' ? notesPanel : toggle } : null
+  };
+  const clickToggle = () => moneyPage.listeners.click({
+    target: { closest: selector => selector === '[data-mp-notes-toggle]' ? toggle : null }
+  });
+  await clickToggle();
+  assert.equal(notesPanel.hidden, false);
+  assert.equal(toggle['aria-expanded'], 'true');
+  await clickToggle();
+  assert.equal(notesPanel.hidden, true);
+  assert.equal(toggle['aria-expanded'], 'false');
 });
 
 test('entry forms accept positive amounts and identify the selected Debit or Credit lane', async () => {

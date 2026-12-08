@@ -5206,7 +5206,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
       return `<div class="mp-entry">
         <div class="pp-row mp-row ${tone}${isViewer ? '' : ' is-editable'}" data-mp-row="${escapeHtml(item.id)}" data-mp-sub="${escapeHtml(item.category)}" data-mp-kind="${kind}" data-mp-side="${row.side}" title="${isViewer ? '' : 'Double-click to change'}">
           <time class="pp-date" datetime="${escapeHtml(item.date)}">${escapeHtml(ppDay(item.date))}</time>
-          <span class="pp-what"><b>${escapeHtml(item.description)}</b>${notes.length ? `<button type="button" class="mp-note-toggle" data-mp-notes-toggle="${escapeHtml(item.id)}" aria-label="Toggle notes for ${escapeHtml(item.description)}" title="Show or hide notes"><i class="ti ti-notes" aria-hidden="true"></i></button>` : ''}${item.place ? `<em class="pp-comment">${escapeHtml(item.place)}</em>` : ''}<i class="pp-split">${escapeHtml(tag)}</i></span>
+          <span class="pp-what"><b>${escapeHtml(item.description)}</b>${notes.length ? `<button type="button" class="mp-note-toggle" data-mp-notes-toggle="${escapeHtml(item.id)}" aria-expanded="${notesOpen}" aria-label="Toggle notes for ${escapeHtml(item.description)}" title="Show or hide notes"><i class="ti ti-chevron-right" aria-hidden="true"></i></button>` : ''}${item.place ? `<em class="pp-comment">${escapeHtml(item.place)}</em>` : ''}<i class="pp-split">${escapeHtml(tag)}</i></span>
           <span class="pp-due"><b>${escapeHtml(exactMoney(amount, box.property))}</b></span>
         </div>${notesPanel}
       </div>`;
@@ -5842,11 +5842,13 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
           return;
         }
         const toggleNotes = (id, element) => {
-          const panel = element.closest?.('.mp-entry')?.querySelector('[data-mp-notes]');
+          const entry = element.closest?.('.mp-entry');
+          const panel = entry?.querySelector('[data-mp-notes]');
           if (!panel) return;
           const open = !panel.hidden;
           mpState.notesOpen[id] = !open;
           panel.hidden = open;
+          entry.querySelector('[data-mp-notes-toggle]')?.setAttribute('aria-expanded', String(!open));
           closeMenu();
         };
         const notesButton = event.target.closest('[data-mp-notes-toggle]');
@@ -5978,6 +5980,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         longPressTimer = null;
         longPressTarget = null;
         longPressStart = null;
+        page.classList.remove('mp-touch-pressing');
       };
       const openContextMenu = (event, touch = false) => {
         if (isViewer || event.target.closest('input, select, textarea, form')) return;
@@ -6052,6 +6055,7 @@ const STORAGE_KEY = 'kajanauday-static-demo-v1';
         if (!target.closest('.mp-box') && !target.closest('#mp-boxes, #mp-empty')) return;
         const point = event.touches?.[0] || event.changedTouches?.[0];
         if (!point) return;
+        page.classList.add('mp-touch-pressing');
         longPressTarget = target;
         longPressStart = { x: point.pageX, y: point.pageY };
         longPressTimer = setTimeout(() => {

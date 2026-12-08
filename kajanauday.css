@@ -3096,7 +3096,7 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .mp-card-delete { margin-left: 2px; width: 22px; height: 22px; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; vertical-align: middle; opacity: .65; }
 .mp-card-delete:hover, .mp-card-delete:focus-visible { background: color-mix(in srgb, var(--expense) 14%, transparent); color: var(--expense); opacity: 1; }
 .mp-box .pp-row { border-bottom: 0; }
-.mp-box .pp-row.mp-row { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 6px; min-height: 26px; padding: 2px 4px; }
+.mp-box .pp-row.mp-row { grid-template-columns: var(--mp-entry-date) minmax(0, 1fr) auto; gap: 6px; min-height: 26px; padding: 2px 4px; }
 .mp-box .mp-row .pp-what { display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
 .mp-box .mp-row .pp-what b { flex: 0 1 auto; min-width: 0; }
 .mp-box .mp-row .pp-comment { overflow: hidden; max-width: 30%; color: var(--muted); font-size: 11px; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
@@ -3116,12 +3116,13 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .mp-box .mp-note-form { display: grid; grid-template-columns: minmax(120px, 150px) minmax(100px, 1fr) minmax(70px, .8fr) minmax(80px, 100px) auto auto auto; gap: 5px; align-items: center; }
 .mp-box .mp-note-form input[name="date"] { width: 100%; }
 .mp-box .mp-note-form .settings-error { grid-column: 1 / -1; }
-.mp-box .mp-row-detail { padding-left: 8px; }
-.mp-notes-details { margin: 0 0 3px 4px; border-bottom: 1px solid var(--line-soft); }
-.mp-box .pp-note-row { grid-template-columns: var(--pp-date) minmax(0, 1fr) auto; }
+.mp-box .mp-row-detail { padding: 0 4px; }
+.mp-notes-details { margin: 0 0 3px; border-bottom: 1px solid var(--line-soft); }
+.mp-box .pp-note-row { grid-template-columns: var(--mp-entry-date) minmax(0, 1fr) auto; gap: 6px; }
 .mp-note-toggle { flex: none; width: 18px; height: 20px; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
 .mp-note-toggle:hover, .mp-note-toggle:focus-visible { background: var(--hover); color: var(--ink); outline: 0; }
-.mp-note-toggle i { font-size: 13px; }
+.mp-note-toggle i { font-size: 13px; transition: transform .15s; }
+.mp-note-toggle[aria-expanded="true"] i { transform: rotate(90deg); }
 .mp-box .pp-note-row.is-editable { cursor: pointer; }
 .mp-box .pp-note-row.is-editable:hover { background: var(--hover); }
 .mp-row-form input[name="day"] { flex: 0 0 var(--pp-date, 60px); width: var(--pp-date, 60px); }
@@ -3175,6 +3176,7 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 
 /* Money pages: out and in are two colours that do not lean on red and green (amber leaving, blue arriving), and amounts carry no sign. */
 .mp-box, .money-page { --mp-out: #e0a526; --mp-in: #4da3ff; }
+.mp-box { --mp-entry-date: 52px; }
 :root[data-theme="light"] .mp-box, :root[data-theme="light"] .money-page { --mp-out: #b4690e; --mp-in: #1d63d6; }
 .mp-box.mp-kind-lent { --mp-kind-color: #4b83ef; }
 .mp-box.mp-kind-borrowed { --mp-kind-color: #a16ee8; }
@@ -3203,9 +3205,15 @@ summary .link-chip, summary .group-mark, summary .link-pie { cursor: pointer; }
 .mp-box .pp-bal.balance { color: var(--ink); }
 .mp-box .mp-topic-content > .mp-entry + .mp-entry .mp-row,
 .mp-box .mp-flow-sub-rows > .mp-entry + .mp-entry .mp-row { border-top: 1px solid var(--line-soft); }
+.mp-box .mp-flow-sub-rows { margin: 0 0 4px; padding: 0 0 4px; border-left: 0; }
+@container (max-width: 340px) {
+  .mp-box { --mp-entry-date: 40px; }
+  .mp-box .mp-row .pp-due { flex-direction: row; }
+}
 .mp-row-form.mp-out { border-left-color: var(--mp-out); }
 .mp-row-form.mp-in { border-left-color: var(--mp-in); }
 .mp-form input[type="date"] { cursor: pointer; }
+.money-page.mp-touch-pressing, .money-page.mp-touch-pressing * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
 /* One-line forms on the money page, and its right-click menu. */
 .mp-line .pp-add-row { flex-wrap: nowrap; }
